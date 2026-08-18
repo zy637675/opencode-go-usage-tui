@@ -1,0 +1,42 @@
+{
+  "name": "opencode-go-usage-tui",
+  "version": "1.1.0",
+  "description": "OpenCode TUI plugin displaying OpenCode Go usage in the sidebar",
+  "type": "module",
+  "exports": {
+    "./tui": {
+      "import": "./dist/tui.js"
+    }
+  },
+  "config": {
+    "enabled": true
+  },
+  "files": [
+    "dist",
+    "src",
+    "build.tui.mjs",
+    "README.md",
+    "README_EN.md"
+  ],
+  "scripts": {
+    "build": "bun run build.tui.mjs",
+    "version": "node -e \"const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));console.log(p.version)\""
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "tui",
+    "go-usage",
+    "quota"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "@opencode-ai/plugin": ">=1.14.0",
+    "@opentui/solid": ">=0.2.0",
+    "solid-js": ">=1.9.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "esbuild-plugin-solid": "^0.5.0"
+  }
+}
