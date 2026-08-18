@@ -1,5 +1,11 @@
 # opencode-go-usage-tui
 
+<div align="center">
+
+🌏 **语言 / Language:** [简体中文](/README.md) | [English](/README_EN.md)
+
+</div>
+
 在 OpenCode 侧边栏实时显示 OpenCode Go 额度用量（5小时/每周/每月）。
 
 支持中英双语界面（`/go-lang` 切换，首次启动自动引导选择语言）。

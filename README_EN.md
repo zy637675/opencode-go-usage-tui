@@ -1,5 +1,11 @@
 # opencode-go-usage-tui
 
+<div align="center">
+
+🌏 **Language / 语言:** [English](/README_EN.md) | [简体中文](/README.md)
+
+</div>
+
 Display your OpenCode Go quota usage (5h / weekly / monthly) in the OpenCode sidebar in real time.
 
 Bilingual UI (Chinese / English) — switch with `/go-lang`, or pick a language during the first-run onboarding.
