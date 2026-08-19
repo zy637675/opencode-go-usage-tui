@@ -120,14 +120,15 @@ The cookie is valid for about 1 year; get a new one after it expires.
 - **`/go-lang`**: switch between 中文 / English
 - Usage above the threshold (default 80%, adjustable via `OPENCODE_GO_WARN_THRESHOLD`) is shown in red
 - Click the panel title to collapse/expand
-- The panel title shows the current plugin version (e.g. `v1.3.0`)
+- The panel title shows the current plugin version (e.g. `v1.3.1`)
 
 ## Model request limits panel
 
-- Independent panel showing each model's 5h / weekly / monthly request caps, table style with two-end alignment
+- Independent panel showing each model's 5h / weekly / monthly request caps, table style with values right-aligned to the panel edge
 - Scraped live from opencode.ai/docs/go (public data, no login)
 - Auto-refreshes every 30 minutes by default (adjustable via `/go-settings` or `pricing_interval_sec`)
 - Each refresh diffs against the last snapshot; toast on change; last 10 changes kept in `go-pricing-data.json`
+- When quota hits 100% (`rate-limited` status), usage and reset time still display normally - no "query failed" error
 
 ## Language
 

@@ -692,7 +692,7 @@ async function fetchUsage(workspaceId, authCookie, signal) {
       };
     }
     const extract = (key) => {
-      const m = text.match(new RegExp(`${key}:[^}]*?\\{status:"ok",resetInSec:(\\d+),usagePercent:(\\d+)\\}`));
+      const m = text.match(new RegExp(`${key}:[^}]*?\\{status:"[^"]*",resetInSec:(\\d+),usagePercent:(\\d+)\\}`));
       if (!m) return null;
       return {
         resetInSec: Number(m[1]),
@@ -1080,6 +1080,11 @@ function PricePanel(props) {
   });
   let boxEl;
   let priceController = null;
+  createEffect(() => {
+    if (boxEl && typeof boxEl.width === "number" && boxEl.width > 0) {
+      setPanelWidth(Math.max(20, boxEl.width));
+    }
+  });
   async function refreshPricing() {
     if (priceLoading()) return;
     setPriceLoading(true);
@@ -1137,7 +1142,8 @@ function PricePanel(props) {
     return out + "\u2026";
   }
   function justify(label, value) {
-    const gauge = panelWidth() - 4;
+    const outer = boxEl && typeof boxEl.width === "number" && boxEl.width > 0 ? boxEl.width : panelWidth();
+    const gauge = Math.max(10, outer - 4);
     const used = visualWidth(label) + visualWidth(value);
     const gap = Math.max(1, gauge - used);
     return label + " ".repeat(gap) + value;
@@ -1170,7 +1176,10 @@ function PricePanel(props) {
     setPal(p);
   });
   const colors = () => pal();
-  const sep = () => "\u2500".repeat(Math.max(1, panelWidth() - 4));
+  const sep = () => {
+    const outer = boxEl && typeof boxEl.width === "number" && boxEl.width > 0 ? boxEl.width : panelWidth();
+    return "\u2500".repeat(Math.max(1, outer - 4));
+  };
   setTimeout(() => {
     const store = loadPricingStore();
     if (store.current.models.length > 0) {

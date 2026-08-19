@@ -213,7 +213,7 @@ async function fetchUsage(workspaceId: string, authCookie: string, signal?: Abor
       return { error: "cookie_expired" } as Usage
     }
     const extract = (key: string): { resetInSec: number; usagePercent: number } | null => {
-      const m = text.match(new RegExp(`${key}:[^}]*?\\{status:"ok",resetInSec:(\\d+),usagePercent:(\\d+)\\}`))
+      const m = text.match(new RegExp(`${key}:[^}]*?\\{status:"[^"]*",resetInSec:(\\d+),usagePercent:(\\d+)\\}`))
       if (!m) return null
       return { resetInSec: Number(m[1]), usagePercent: Number(m[2]) }
     }
@@ -450,6 +450,13 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
   let boxEl: any
   let priceController: AbortController | null = null
 
+  // 强制同步 panelWidth 与 box 真实宽度（visual-cache 模式，避免首次不触发 onSizeChange）
+  createEffect(() => {
+    if (boxEl && typeof boxEl.width === "number" && boxEl.width > 0) {
+      setPanelWidth(Math.max(20, boxEl.width))
+    }
+  })
+
   async function refreshPricing() {
     if (priceLoading()) return
     setPriceLoading(true)
@@ -511,8 +518,10 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
   }
 
   // visual-cache 风格：左标签 + 自动填充 + 右值
+  // 直接读取 boxEl 实时宽度（避免 panelWidth 信号滞后）
   function justify(label: string, value: string): string {
-    const gauge = panelWidth() - 4
+    const outer = boxEl && typeof boxEl.width === "number" && boxEl.width > 0 ? boxEl.width : panelWidth()
+    const gauge = Math.max(10, outer - 4)
     const used = visualWidth(label) + visualWidth(value)
     const gap = Math.max(1, gauge - used)
     return label + " ".repeat(gap) + value
@@ -540,7 +549,10 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
   })
   const colors = () => pal()
 
-  const sep = () => "\u2500".repeat(Math.max(1, panelWidth() - 4))
+  const sep = () => {
+    const outer = boxEl && typeof boxEl.width === "number" && boxEl.width > 0 ? boxEl.width : panelWidth()
+    return "\u2500".repeat(Math.max(1, outer - 4))
+  }
 
   setTimeout(() => {
     const store = loadPricingStore()
