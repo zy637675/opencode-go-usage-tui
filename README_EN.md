@@ -53,7 +53,15 @@ Enter two values (unique per user — get them by logging into opencode.ai):
 1. **workspace_id**: starts with `wrk_`, found in the opencode.ai console URL
 2. **auth cookie**: in your browser, F12 → Application → Cookies → opencode.ai → copy the `auth` value (starts with `Fe26.2*`)
 
-Config is saved to `~/.config/opencode/go-usage-config.json`.
+Config is saved to `~/.config/opencode/`:
+
+- `go-usage-config.json` — workspace_id (plain text, not sensitive)
+- `go-auth-cookie.enc` — auth cookie (**AES-256-GCM encrypted**)
+- `.encryption-key` — encryption key (random 32 bytes)
+
+> 🔒 **Security**: The cookie is stored encrypted with AES-256-GCM, with a randomly generated key stored separately — backups, syncs, and logs cannot leak the cookie. Legacy plaintext files (`go-auth-cookie.txt` / cookie embedded in config.json) are **auto-migrated** to encrypted storage on first read, and the plaintext is cleaned up.
+>
+> ⚠️ Limitation: The key lives in the same directory as the ciphertext. This defends against passive leaks (backups/sync) but not against local malware that can read your user directory. Use system credential storage (Windows DPAPI / macOS Keychain) for stronger protection.
 
 ### Option 2: Environment variables
 

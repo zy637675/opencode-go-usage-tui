@@ -53,7 +53,15 @@ npm install -g opencode-go-usage-tui
 1. **workspace_id**：`wrk_` 开头，在 opencode.ai 控制台 URL 中获取
 2. **auth cookie**：浏览器 F12 → Application → Cookies → opencode.ai → 复制 `auth` 的值（`Fe26.2*` 开头）
 
-配置保存在 `~/.config/opencode/go-usage-config.json`。
+配置保存在 `~/.config/opencode/`：
+
+- `go-usage-config.json` — workspace_id（明文，非敏感）
+- `go-auth-cookie.enc` — auth cookie（**AES-256-GCM 加密**）
+- `.encryption-key` — 加密密钥（32 字节随机生成）
+
+> 🔒 **安全说明**：cookie 以 AES-256-GCM 加密存储，密钥随机生成且独立保存，文件被备份/同步/日志收集不会泄露 cookie。旧版明文文件（`go-auth-cookie.txt` / config.json 内嵌 cookie）首次读取时**自动迁移**为加密存储并清理明文。
+>
+> ⚠️ 局限：密钥与密文同目录，能防御"被动泄露"（备份/同步），无法防御能读取该目录的本地恶意程序。如需更强保护可改用系统级凭据存储。
 
 ### 方式二：环境变量
 

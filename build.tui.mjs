@@ -10,7 +10,7 @@ await esbuild.build({
   format: "esm",
   platform: "node",
   bundle: true,
-  external: ["@opencode-ai/*", "@opentui/*", "solid-js", "node:fs", "node:path"],
+  external: ["@opencode-ai/*", "@opentui/*", "solid-js", "node:fs", "node:path", "node:crypto"],
   plugins: [solidPlugin({ solid: { moduleName: "@opentui/solid", generate: "universal" } })],
   define: { __PLUGIN_VERSION__: JSON.stringify(pkg.version) },
   logLevel: "info",

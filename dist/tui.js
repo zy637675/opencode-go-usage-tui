@@ -9,8 +9,9 @@ import { insertNode as _$insertNode } from "@opentui/solid";
 import { insert as _$insert } from "@opentui/solid";
 import { createElement as _$createElement } from "@opentui/solid";
 import { createSignal, createEffect, onMount, onCleanup, Show } from "solid-js";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, renameSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
 // src/i18n.ts
 var ZH_T = {
@@ -118,39 +119,135 @@ var CHECK_INTERVAL = Number(process?.env?.OPENCODE_GO_CHECK_INTERVAL ?? 6e4);
 var WARN_THRESHOLD = Number(process?.env?.OPENCODE_GO_WARN_THRESHOLD ?? 0.8);
 var CONFIG_DIR = process?.env?.OPENCODE_CONFIG_DIR || (process?.env?.USERPROFILE ? `${process.env.USERPROFILE}\\.config\\opencode` : "") || process?.env?.HOME + "/.config/opencode";
 var CONFIG_FILE = join(CONFIG_DIR, "go-usage-config.json");
+var COOKIE_ENC_FILE = join(CONFIG_DIR, "go-auth-cookie.enc");
+var KEY_FILE = join(CONFIG_DIR, ".encryption-key");
+var COOKIE_PLAIN_FILE = `${CONFIG_DIR}\\go-auth-cookie.txt`;
 var KV_PREFIX = "go-usage";
+function loadEncryptionKey() {
+  try {
+    const hex2 = readFileSync(KEY_FILE, "utf8").trim();
+    if (hex2) return Buffer.from(hex2, "hex");
+  } catch {
+  }
+  const key = randomBytes(32);
+  mkdirSync(dirname(KEY_FILE), {
+    recursive: true
+  });
+  writeFileSync(KEY_FILE, key.toString("hex"), {
+    encoding: "utf8",
+    mode: 384
+  });
+  return key;
+}
+function encryptText(text) {
+  const key = loadEncryptionKey();
+  const iv = randomBytes(16);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const data = cipher.update(text, "utf8", "hex") + cipher.final("hex");
+  return JSON.stringify({
+    v: 1,
+    iv: iv.toString("hex"),
+    data,
+    tag: cipher.getAuthTag().toString("hex")
+  });
+}
+function decryptText(encJson) {
+  const {
+    iv,
+    data,
+    tag
+  } = JSON.parse(encJson);
+  const key = loadEncryptionKey();
+  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "hex"));
+  decipher.setAuthTag(Buffer.from(tag, "hex"));
+  return decipher.update(data, "hex", "utf8") + decipher.final("utf8");
+}
+function readJsonFile(file) {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
 function loadConfig() {
   const env = process?.env ?? {};
-  let fileCfg = {};
-  try {
-    fileCfg = JSON.parse(readFileSync(CONFIG_FILE, "utf8"));
-  } catch {
-    fileCfg = {};
+  const fileCfg = readJsonFile(CONFIG_FILE) ?? {};
+  if (env.OPENCODE_GO_AUTH_COOKIE) {
+    return {
+      workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "",
+      authCookie: env.OPENCODE_GO_AUTH_COOKIE
+    };
   }
-  const cookieFile = env.OPENCODE_GO_COOKIE_FILE || fileCfg.cookie_file || `${CONFIG_DIR}\\go-auth-cookie.txt`;
-  let fileCookie = "";
   try {
-    let p = cookieFile;
-    if (p === "~") p = (env.HOME || env.USERPROFILE) + "";
-    else if (p.startsWith("~/")) p = (env.HOME || env.USERPROFILE || "") + p.slice(1);
-    fileCookie = readFileSync(p, "utf8").trim();
+    if (existsSync(COOKIE_ENC_FILE)) {
+      const cookie = decryptText(readFileSync(COOKIE_ENC_FILE, "utf8"));
+      if (cookie) {
+        return {
+          workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "",
+          authCookie: cookie
+        };
+      }
+    }
   } catch {
-    fileCookie = "";
+  }
+  const legacyCookie = fileCfg.auth_cookie || fileCfg.cookie || (() => {
+    try {
+      return readFileSync(COOKIE_PLAIN_FILE, "utf8").trim();
+    } catch {
+      return "";
+    }
+  })();
+  if (legacyCookie) {
+    const enc = encryptText(legacyCookie);
+    mkdirSync(CONFIG_DIR, {
+      recursive: true
+    });
+    writeFileSync(COOKIE_ENC_FILE, enc, "utf8");
+    const cleanCfg = {
+      ...fileCfg
+    };
+    delete cleanCfg.cookie;
+    delete cleanCfg.auth_cookie;
+    try {
+      writeFileSync(CONFIG_FILE, JSON.stringify(cleanCfg, null, 2), "utf8");
+    } catch {
+    }
+    try {
+      if (existsSync(COOKIE_PLAIN_FILE)) renameSync(COOKIE_PLAIN_FILE, COOKIE_PLAIN_FILE + ".bak");
+    } catch {
+    }
+    return {
+      workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "",
+      authCookie: legacyCookie
+    };
   }
   return {
     workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "",
-    authCookie: env.OPENCODE_GO_AUTH_COOKIE || fileCfg.auth_cookie || fileCfg.cookie || fileCookie
+    authCookie: ""
   };
 }
 function saveConfig(patch) {
-  let fileCfg = {};
-  try {
-    fileCfg = JSON.parse(readFileSync(CONFIG_FILE, "utf8"));
-  } catch {
-    fileCfg = {};
-  }
+  const fileCfg = readJsonFile(CONFIG_FILE) ?? {};
   if (patch.workspace_id !== void 0) fileCfg.workspace_id = patch.workspace_id;
-  if (patch.cookie !== void 0) fileCfg.cookie = patch.cookie;
+  if (patch.cookie !== void 0) {
+    if (patch.cookie) {
+      mkdirSync(CONFIG_DIR, {
+        recursive: true
+      });
+      writeFileSync(COOKIE_ENC_FILE, encryptText(patch.cookie), "utf8");
+      delete fileCfg.cookie;
+      delete fileCfg.auth_cookie;
+      try {
+        if (existsSync(COOKIE_PLAIN_FILE)) renameSync(COOKIE_PLAIN_FILE, COOKIE_PLAIN_FILE + ".bak");
+      } catch {
+      }
+    } else {
+      try {
+        if (existsSync(COOKIE_ENC_FILE)) renameSync(COOKIE_ENC_FILE, COOKIE_ENC_FILE + ".bak");
+      } catch {
+      }
+    }
+  }
   try {
     mkdirSync(dirname(CONFIG_FILE), {
       recursive: true
