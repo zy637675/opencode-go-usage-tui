@@ -6,9 +6,18 @@
 
 </div>
 
-Display your OpenCode Go quota usage (5h / weekly / monthly) in the OpenCode sidebar in real time.
+Display your OpenCode Go quota usage (5h / weekly / monthly) and model request limits in the OpenCode sidebar in real time.
 
 Bilingual UI (Chinese / English) — switch with `/go-lang`, or pick a language during the first-run onboarding.
+
+## Features
+
+- **Two independent panels**: `Go Usage` (quota percentage + progress bar) + `Model Pricing` (request limits table), each collapsible independently
+- **Model request limits**: scrapes real-time 5h / weekly / monthly request caps per model from opencode.ai/docs/go (no login required)
+- **Focused models**: use `/go-settings` to whitelist only the models you care about
+- **Adjustable refresh intervals**: set usage and pricing refresh intervals via `/go-settings` (in seconds)
+- **Secure storage**: auth cookie encrypted with AES-256-GCM, legacy plaintext auto-migrated
+- **Change alerts**: toast notification when prices/limits change; last 10 changes kept
 
 ## Install
 
@@ -20,7 +29,7 @@ In OpenCode, press **`Ctrl+P`** to open the command palette, search for **`insta
 opencode-go-usage-tui@latest
 ```
 
-Press Enter, restart OpenCode, and the "Go Usage" panel will appear in the sidebar.
+Press Enter, restart OpenCode, and both panels will appear in the sidebar.
 
 ### Option 2: npm global install
 
@@ -77,9 +86,24 @@ Create `~/.config/opencode/go-usage-config.json` manually:
 ```json
 {
   "workspace_id": "wrk_xxxxxxxxxxxx",
-  "cookie": "Fe26.2*..."
+  "cookie": "Fe26.2*...",
+  "ui": {
+    "usage_panel": true,
+    "price_panel": true
+  },
+  "focus_models": ["grok-4-5"],
+  "refresh_interval_sec": 60,
+  "pricing_interval_sec": 1800
 }
 ```
+
+| Field | Description |
+| ----- | ----------- |
+| `ui.usage_panel` | Show/hide usage panel (default true) |
+| `ui.price_panel` | Show/hide pricing panel (default true) |
+| `focus_models` | Focused model whitelist (empty array shows all) |
+| `refresh_interval_sec` | Usage refresh interval in seconds (default 60) |
+| `pricing_interval_sec` | Pricing refresh interval in seconds (default 1800) |
 
 ## Getting the auth cookie
 
@@ -91,11 +115,19 @@ The cookie is valid for about 1 year; get a new one after it expires.
 
 ## Usage
 
-- The sidebar panel auto-refreshes every 60 seconds (adjustable via `OPENCODE_GO_CHECK_INTERVAL`, in milliseconds)
+- **`/go-config`**: set workspace_id and auth cookie
+- **`/go-settings`**: set focused models, usage refresh interval, pricing refresh interval
+- **`/go-lang`**: switch between 中文 / English
 - Usage above the threshold (default 80%, adjustable via `OPENCODE_GO_WARN_THRESHOLD`) is shown in red
 - Click the panel title to collapse/expand
-- If misconfigured, the panel shows "Not configured" — run `/go-config` to set up
-- The panel title shows the current plugin version (e.g. `v1.1.0`)
+- The panel title shows the current plugin version (e.g. `v1.3.0`)
+
+## Model request limits panel
+
+- Independent panel showing each model's 5h / weekly / monthly request caps, table style with two-end alignment
+- Scraped live from opencode.ai/docs/go (public data, no login)
+- Auto-refreshes every 30 minutes by default (adjustable via `/go-settings` or `pricing_interval_sec`)
+- Each refresh diffs against the last snapshot; toast on change; last 10 changes kept in `go-pricing-data.json`
 
 ## Language
 

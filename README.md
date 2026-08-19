@@ -6,9 +6,18 @@
 
 </div>
 
-在 OpenCode 侧边栏实时显示 OpenCode Go 额度用量（5小时/每周/每月）。
+在 OpenCode 侧边栏实时显示 OpenCode Go 额度用量（5小时/每周/每月）与模型请求限额。
 
 支持中英双语界面（`/go-lang` 切换，首次启动自动引导选择语言）。
+
+## 功能
+
+- **双独立面板**：`Go 用量`（额度百分比 + 进度条）+ `模型价格`（请求限额表），可独立折叠
+- **模型请求限额**：从 opencode.ai/docs/go 实时抓取各模型 5小时/每周/每月 请求数上限（无需登录）
+- **关注模型**：`/go-settings` 设置关注的白名单，只显示你关心的模型
+- **刷新间隔可调**：用量刷新和价格刷新间隔均可通过 `/go-settings` 设置（秒）
+- **安全加密**：auth cookie 用 AES-256-GCM 加密存储，旧明文自动迁移
+- **自动提醒**：价格/限额变化时弹 toast 通知，变化历史保留最近 10 次
 
 ## 安装
 
@@ -20,7 +29,7 @@
 opencode-go-usage-tui@latest
 ```
 
-回车完成安装，重启 OpenCode 后侧边栏即可看到"Go 用量"面板。
+回车完成安装，重启 OpenCode 后侧边栏即可看到两个面板。
 
 ### 方式二：npm 全局安装
 
@@ -77,9 +86,24 @@ npm install -g opencode-go-usage-tui
 ```json
 {
   "workspace_id": "wrk_xxxxxxxxxxxx",
-  "cookie": "Fe26.2*..."
+  "cookie": "Fe26.2*...",
+  "ui": {
+    "usage_panel": true,
+    "price_panel": true
+  },
+  "focus_models": ["grok-4-5"],
+  "refresh_interval_sec": 60,
+  "pricing_interval_sec": 1800
 }
 ```
+
+| 字段 | 说明 |
+| ---- | ---- |
+| `ui.usage_panel` | 显示/隐藏用量面板（默认 true） |
+| `ui.price_panel` | 显示/隐藏价格面板（默认 true） |
+| `focus_models` | 关注模型白名单（空数组显示全部） |
+| `refresh_interval_sec` | 用量刷新间隔秒数（默认 60） |
+| `pricing_interval_sec` | 价格刷新间隔秒数（默认 1800） |
 
 ## 获取 auth cookie
 
@@ -91,11 +115,19 @@ Cookie 有效期约 1 年，过期后重新获取。
 
 ## 使用
 
-- 侧边栏面板每 60 秒自动刷新（可用 `OPENCODE_GO_CHECK_INTERVAL` 环境变量调整，单位毫秒）
+- **`/go-config`**：设置 workspace_id 和 auth cookie
+- **`/go-settings`**：设置关注模型、用量刷新间隔、价格刷新间隔
+- **`/go-lang`**：切换 中文 / English
 - 用量超过阈值（默认 80%，可用 `OPENCODE_GO_WARN_THRESHOLD` 调整）显示为红色
 - 点击面板标题可折叠/展开
-- 配置错误时面板会提示"未配置账号"，输入 `/go-config` 即可设置
-- 面板标题显示当前插件版本号（如 `v1.1.0`）
+- 面板标题显示当前插件版本号（如 `v1.3.0`）
+
+## 模型请求限额面板
+
+- 独立面板显示各模型的 5小时/每周/每月 请求数上限，表格风格两端对齐
+- 从 opencode.ai/docs/go 实时抓取公开数据（无需登录）
+- 默认每 30 分钟自动刷新（可用 `/go-settings` 或 `pricing_interval_sec` 调整）
+- 每次刷新自动对比上次数据，变化时 toast 提醒，历史保留最近 10 次到 `go-pricing-data.json`
 
 ## 语言
 
