@@ -488,7 +488,7 @@ function updatePricingStore(newData) {
 }
 
 // src/index.tsx
-var VERSION = "1.3.2";
+var VERSION = "1.3.3";
 var CHECK_INTERVAL = Number(process?.env?.OPENCODE_GO_CHECK_INTERVAL ?? 6e4);
 var WARN_THRESHOLD = Number(process?.env?.OPENCODE_GO_WARN_THRESHOLD ?? 0.8);
 var CONFIG_DIR = process?.env?.OPENCODE_CONFIG_DIR || (process?.env?.USERPROFILE ? `${process.env.USERPROFILE}\\.config\\opencode` : "") || process?.env?.HOME + "/.config/opencode";
@@ -1105,9 +1105,30 @@ function PricePanel(props) {
   const [priceError, setPriceError] = createSignal("");
   const [priceLoading, setPriceLoading] = createSignal(false);
   const [panelWidth, setPanelWidth] = createSignal(24);
+  const [renderTick, setRenderTick] = createSignal(0);
+  const [listReady, setListReady] = createSignal(false);
+  createEffect(() => {
+    const p = sharedPricing();
+    if (p && p.models.length > 0) {
+      const id = setTimeout(() => setListReady(true), 150);
+      onCleanup(() => clearTimeout(id));
+    } else {
+      setListReady(false);
+    }
+  });
+  createEffect(() => {
+    if (!(listReady() && sharedPricing())) return;
+    const t1 = setTimeout(() => setRenderTick((v) => v + 1), 250);
+    const t2 = setTimeout(() => setRenderTick((v) => v + 1), 600);
+    const t3 = setTimeout(() => setRenderTick((v) => v + 1), 1e3);
+    onCleanup(() => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      clearTimeout(t3);
+    });
+  });
   const [changedModels, setChangedModels] = createSignal(/* @__PURE__ */ new Map());
   const [expandedId, setExpandedId] = createSignal(null);
-  const [mounted, setMounted] = createSignal(false);
   const [cfg, setCfg] = createSignal(loadConfig());
   createEffect(() => {
     void configTick();
@@ -1115,14 +1136,23 @@ function PricePanel(props) {
   });
   let boxEl;
   let priceController = null;
+  let widthSyncTimer = null;
   onMount(() => {
-    setTimeout(() => setMounted(true), 100);
+    let tries = 0;
+    const syncWidth = () => {
+      tries++;
+      if (boxEl && typeof boxEl.width === "number" && boxEl.width > 0) {
+        setPanelWidth(Math.max(20, boxEl.width));
+        setRenderTick((v) => v + 1);
+        widthSyncTimer = setTimeout(() => setRenderTick((v) => v + 1), 150);
+        return;
+      }
+      if (tries < 50) widthSyncTimer = setTimeout(syncWidth, 80);
+    };
+    widthSyncTimer = setTimeout(syncWidth, 30);
   });
-  createEffect(() => {
-    mounted();
-    if (boxEl && typeof boxEl.width === "number" && boxEl.width > 0) {
-      setPanelWidth(Math.max(20, boxEl.width));
-    }
+  onCleanup(() => {
+    if (widthSyncTimer) clearTimeout(widthSyncTimer);
   });
   async function refreshPricing() {
     if (priceLoading()) return;
@@ -1188,6 +1218,7 @@ function PricePanel(props) {
     return out + "\u2026";
   }
   function justify(label, value) {
+    void renderTick();
     const outer = boxEl && typeof boxEl.width === "number" && boxEl.width > 0 ? boxEl.width : panelWidth();
     const gauge = Math.max(10, outer - 4);
     const used = visualWidth(label) + visualWidth(value);
@@ -1204,7 +1235,6 @@ function PricePanel(props) {
     const row = (() => {
       var _el$30 = _$createElement("text");
       _$setProp(_el$30, "fg", fg);
-      _$setProp(_el$30, "selectable", false);
       _$setProp(_el$30, "onMouseUp", (e) => {
         e.preventDefault();
         setExpandedId(expanded ? null : m.id);
@@ -1298,6 +1328,7 @@ function PricePanel(props) {
   });
   const colors = () => pal();
   const sep = () => {
+    void renderTick();
     const outer = boxEl && typeof boxEl.width === "number" && boxEl.width > 0 ? boxEl.width : panelWidth();
     return "\u2500".repeat(Math.max(1, outer - 4));
   };
@@ -1325,6 +1356,7 @@ function PricePanel(props) {
       resizeTimeout = setTimeout(() => {
         const w = boxEl ? Math.max(20, boxEl.width ?? 24) : 24;
         setPanelWidth(w);
+        setRenderTick((v) => v + 1);
       }, 100);
     });
     _$insertNode(_el$37, _el$38);
@@ -1383,9 +1415,9 @@ function PricePanel(props) {
                 })();
               },
               get children() {
-                return [_$memo(() => sharedPricing().models.filter((m) => {
+                return [_$memo(() => _$memo(() => !!listReady())() ? sharedPricing().models.filter((m) => {
                   return cfg().focusModels.length === 0 || cfg().focusModels.includes(m.id);
-                }).map((m) => renderLimitRow(m))), (() => {
+                }).map((m) => renderLimitRow(m)) : null), (() => {
                   var _el$48 = _$createElement("text");
                   _$insert(_el$48, () => justify(t("priceUpdated"), new Date(sharedPricing().fetchTime).toLocaleTimeString()));
                   _$effect((_$p) => _$setProp(_el$48, "fg", colors().muted, _$p));

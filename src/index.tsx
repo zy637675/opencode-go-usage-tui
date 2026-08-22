@@ -445,25 +445,62 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
   const [priceError, setPriceError] = createSignal("")
   const [priceLoading, setPriceLoading] = createSignal(false)
   const [panelWidth, setPanelWidth] = createSignal(24)
+  // 渲染强制刷新计数：列表首帧常在数据到达使面板变高的瞬时布局中测量，留下
+  // "模型间空行"；该残留不会随盒子变宽自愈，但会在一次额外重渲染（重新测量文本
+  // 高度）后消失。故列表就绪后级联触发若干次 renderTick，强制重新测量每行高度。
+  const [renderTick, setRenderTick] = createSignal(0)
+  // 列表就绪标记：sharedPricing 数据到达那帧盒子常在重布局（数据使面板内容变高），
+  // 直接渲染列表会命中"未稳定测量"。故数据到达后延迟一帧再创建列表文本
+  const [listReady, setListReady] = createSignal(false)
+  createEffect(() => {
+    const p = sharedPricing()
+    if (p && p.models.length > 0) {
+      const id = setTimeout(() => setListReady(true), 150)
+      onCleanup(() => clearTimeout(id))
+    } else {
+      setListReady(false)
+    }
+  })
+  // 列表首帧常在"数据到达使面板变高"的瞬时布局中测量，留下"模型间空行"；
+  // 该残留不会随盒子变宽自愈，但会在一次额外重渲染（重新测量文本高度）后消失
+  // —— 即用户观察到的"展开任意行后空行消失"现象。故在列表就绪后再强制若干次
+  // 重渲染，让 @opentui 在稳定布局下重新测量每行高度，自愈空行。
+  createEffect(() => {
+    if (!(listReady() && sharedPricing())) return
+    const t1 = setTimeout(() => setRenderTick((v) => v + 1), 250)
+    const t2 = setTimeout(() => setRenderTick((v) => v + 1), 600)
+    const t3 = setTimeout(() => setRenderTick((v) => v + 1), 1000)
+    onCleanup(() => { clearTimeout(t1); clearTimeout(t2); clearTimeout(t3) })
+  })
   // 记录变化的模型：modelId -> 变化类别集合（added/pricing/limits），用于行高亮与颜色区分
   const [changedModels, setChangedModels] = createSignal<Map<string, Set<string>>>(new Map<string, Set<string>>())
   // 行内展开：当前展开的模型 id（单选 accordion）
   const [expandedId, setExpandedId] = createSignal<string | null>(null)
-  // 挂载后延迟校正：首帧 boxEl.width 尚未测量，布局完成后再触发一次重渲染以拿到真实宽度
-  const [mounted, setMounted] = createSignal(false)
   const [cfg, setCfg] = createSignal<LoadedConfig>(loadConfig())
   createEffect(() => { void configTick(); setCfg(loadConfig()) })
   let boxEl: any
   let priceController: AbortController | null = null
 
-  onMount(() => { setTimeout(() => setMounted(true), 100) })
-  // 强制同步 panelWidth 与 box 真实宽度（依赖 mounted，布局完成后重跑一次）
-  createEffect(() => {
-    mounted()
-    if (boxEl && typeof boxEl.width === "number" && boxEl.width > 0) {
-      setPanelWidth(Math.max(20, boxEl.width))
+  // 轮询等待布局就绪：首帧 boxEl.width 尚未测量（为 0）时文本会按临时窄宽度折行，
+// 产生"模型间空行"。单次延时可能早于布局完成而浪费唯一机会，故循环重试，
+  // 宽度就绪那一刻强制重渲染自愈（上限 50 次 × 80ms 防泄漏）
+  let widthSyncTimer: ReturnType<typeof setTimeout> | null = null
+  onMount(() => {
+    let tries = 0
+    const syncWidth = () => {
+      tries++
+      if (boxEl && typeof boxEl.width === "number" && boxEl.width > 0) {
+        setPanelWidth(Math.max(20, boxEl.width))
+        setRenderTick((v) => v + 1)
+        // 补一次延迟 tick：覆盖 onSizeChange 防抖窗口结束后的稳定态
+        widthSyncTimer = setTimeout(() => setRenderTick((v) => v + 1), 150)
+        return
+      }
+      if (tries < 50) widthSyncTimer = setTimeout(syncWidth, 80)
     }
+    widthSyncTimer = setTimeout(syncWidth, 30)
   })
+  onCleanup(() => { if (widthSyncTimer) clearTimeout(widthSyncTimer) })
 
   async function refreshPricing() {
     if (priceLoading()) return
@@ -534,6 +571,7 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
   // visual-cache 风格：左标签 + 自动填充 + 右值
   // 直接读取 boxEl 实时宽度（避免 panelWidth 信号滞后）
   function justify(label: string, value: string): string {
+    void renderTick()
     const outer = boxEl && typeof boxEl.width === "number" && boxEl.width > 0 ? boxEl.width : panelWidth()
     const gauge = Math.max(10, outer - 4)
     const used = visualWidth(label) + visualWidth(value)
@@ -555,7 +593,7 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
     // 行尾展开指示符（右对齐，不挤占名称列）
     const ind = expanded ? " \u25be" : " \u25b8"
     const row = (
-      <text fg={fg} selectable={false} onMouseUp={(e) => { e.preventDefault(); setExpandedId(expanded ? null : m.id) }}>
+      <text fg={fg} onMouseUp={(e) => { e.preventDefault(); setExpandedId(expanded ? null : m.id) }}>
         {justify(name, req + ind)}
       </text>
     )
@@ -643,6 +681,7 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
   const colors = () => pal()
 
   const sep = () => {
+    void renderTick()
     const outer = boxEl && typeof boxEl.width === "number" && boxEl.width > 0 ? boxEl.width : panelWidth()
     return "\u2500".repeat(Math.max(1, outer - 4))
   }
@@ -671,6 +710,7 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
         resizeTimeout = setTimeout(() => {
             const w = boxEl ? Math.max(20, boxEl.width ?? 24) : 24
             setPanelWidth(w)
+            setRenderTick((v) => v + 1)
           }, 100)
         }}
       >
@@ -693,9 +733,9 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
           <Show when={sharedPricing()} fallback={
             <text fg={colors().muted}>{t("priceLoading")}</text>
           }>
-            {sharedPricing()!.models.filter((m) => {
+            {listReady() ? sharedPricing()!.models.filter((m) => {
               return cfg().focusModels.length === 0 || cfg().focusModels.includes(m.id)
-            }).map((m) => renderLimitRow(m))}
+            }).map((m) => renderLimitRow(m)) : null}
             <text fg={colors().muted}>
               {justify(t("priceUpdated"), new Date(sharedPricing()!.fetchTime).toLocaleTimeString())}
             </text>
