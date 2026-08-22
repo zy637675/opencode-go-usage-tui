@@ -367,7 +367,7 @@ function GoUsagePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX
     const labelW = visualWidth(label)
     const pad = Math.max(0, 9 - labelW)
     return (
-      <text>
+      <text selectable={false}>
         <span style={{ fg: colors().text }}>{label}</span>
         <span>{" ".repeat(pad + 1)}</span>
         <span style={{ fg: colorFor(u.usagePercent) }}>
@@ -411,28 +411,28 @@ function GoUsagePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX
         </text>
 
         <Show when={open()}>
-          <text fg={colors().muted}>{sep()}</text>
+          <text fg={colors().muted} selectable={false}>{sep()}</text>
 
           <Show when={!configured()}>
-            <text fg={colors().warning}>{t("notConfigured")}</text>
-            <text fg={colors().muted}>{t("notConfiguredHint")}</text>
+            <text fg={colors().warning} selectable={false}>{t("notConfigured")}</text>
+            <text fg={colors().muted} selectable={false}>{t("notConfiguredHint")}</text>
           </Show>
 
           <Show when={configured() && error()} fallback={
             <Show when={configured() && usage()} fallback={
-              <Show when={configured()}><text fg={colors().muted}>{t("loading")}</text></Show>
+              <Show when={configured()}><text fg={colors().muted} selectable={false}>{t("loading")}</text></Show>
             }>
               {renderRow(t("rowRolling"), usage()!.rollingUsage)}
               {renderRow(t("rowWeekly"), usage()!.weeklyUsage)}
               {renderRow(t("rowMonthly"), usage()!.monthlyUsage)}
-              <text>
+              <text selectable={false}>
                 <span style={{ fg: colors().muted }}>{t("updatedAt")} </span>
                 <span style={{ fg: colors().muted }}>{lastUpdated()}</span>
               </text>
             </Show>
           }>
-            <text fg={colors().error}>{error()}</text>
-            <text fg={colors().muted}>{t("reconfigureHint")}</text>
+            <text fg={colors().error} selectable={false}>{error()}</text>
+            <text fg={colors().muted} selectable={false}>{t("reconfigureHint")}</text>
           </Show>
         </Show>
       </box>
@@ -593,7 +593,7 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
     // 行尾展开指示符（右对齐，不挤占名称列）
     const ind = expanded ? " \u25be" : " \u25b8"
     const row = (
-      <text fg={fg} onMouseUp={(e) => { e.preventDefault(); setExpandedId(expanded ? null : m.id) }}>
+      <text fg={fg} selectable={false} onMouseUp={(e) => { e.preventDefault(); setExpandedId(expanded ? null : m.id) }}>
         {justify(name, req + ind)}
       </text>
     )
@@ -620,7 +620,7 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
     if (hasTiers) {
       tiers.forEach((v, ti) => {
         const isLastTier = ti === tiers.length - 1
-        lines.push(<text fg={colors().muted}>{`  \u251c ${t("priceTier")}: ${v.label}`}</text>)
+        lines.push(<text fg={colors().muted} selectable={false}>{`  \u251c ${t("priceTier")}: ${v.label}`}</text>)
         const inner = isLastTier ? " " : "\u2502"
         const prevV = prevVariants?.find((p) => p.label === v.label) ?? prevVariants?.[ti]
         const fields: [string, string][] = [
@@ -630,7 +630,7 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
           [t("priceCacheWrite"), fmt(v.pricing.cachedWrite, prevV?.pricing.cachedWrite)],
         ]
         for (const [fl, fv] of fields) {
-          lines.push(<text fg={colors().muted}>{pad13(`  ${inner} ${fl}:`) + fv}</text>)
+          lines.push(<text fg={colors().muted} selectable={false}>{pad13(`  ${inner} ${fl}:`) + fv}</text>)
         }
       })
     } else {
@@ -642,7 +642,7 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
         [t("priceCacheWrite"), fmt(v.pricing.cachedWrite, prev?.pricing.cachedWrite)],
       ]
       for (const [fl, fv] of fields) {
-        lines.push(<text fg={colors().muted}>{pad13(`  \u251c ${fl}:`) + fv}</text>)
+        lines.push(<text fg={colors().muted} selectable={false}>{pad13(`  \u251c ${fl}:`) + fv}</text>)
       }
     }
 
@@ -653,7 +653,7 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
       [t("priceReqMonth"), fmtFull(m.limits.monthly)],
     ]
     for (const [fl, fv] of limitFields) {
-      lines.push(<text fg={colors().muted}>{pad13(`  \u251c ${fl}:`) + fv}</text>)
+      lines.push(<text fg={colors().muted} selectable={false}>{pad13(`  \u251c ${fl}:`) + fv}</text>)
     }
 
     const meta: [string, string][] = [
@@ -663,7 +663,7 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
     ]
     meta.forEach(([ml, mv], i) => {
       const conn = i < meta.length - 1 ? "\u251c" : "\u2514"
-      lines.push(<text fg={colors().muted}>{pad13(`  ${conn} ${ml}:`) + mv}</text>)
+      lines.push(<text fg={colors().muted} selectable={false}>{pad13(`  ${conn} ${ml}:`) + mv}</text>)
     })
     return lines
   }
@@ -714,7 +714,7 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
           }, 100)
         }}
       >
-      <text onMouseUp={() => setOpen(o => !o)}>
+      <text selectable={false} onMouseUp={() => setOpen(o => !o)}>
         <span style={{ fg: colors().muted }}>{open() ? "\u25bc " : "\u25b6 "}</span>
         <span style={{ fg: colors().primary }}><b>{t("priceTitle")}</b></span>
         <Show when={sharedPricing()}>
@@ -724,23 +724,23 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
       </text>
 
       <Show when={open()}>
-        <text fg={colors().muted}>
+        <text fg={colors().muted} selectable={false}>
           {justify(t("priceModelCol"), t("priceReqs"))}
         </text>
-        <text fg={colors().muted}>{sep()}</text>
+        <text fg={colors().muted} selectable={false}>{sep()}</text>
 
         <Show when={priceLoading() || !sharedPricing()} fallback={
           <Show when={sharedPricing()} fallback={
-            <text fg={colors().muted}>{t("priceLoading")}</text>
+            <text fg={colors().muted} selectable={false}>{t("priceLoading")}</text>
           }>
             {listReady() ? sharedPricing()!.models.filter((m) => {
               return cfg().focusModels.length === 0 || cfg().focusModels.includes(m.id)
             }).map((m) => renderLimitRow(m)) : null}
-            <text fg={colors().muted}>
+            <text fg={colors().muted} selectable={false}>
               {justify(t("priceUpdated"), new Date(sharedPricing()!.fetchTime).toLocaleTimeString())}
             </text>
             <Show when={pricingStore() && pricingStore()!.history.length > 0}>
-              <text fg={colors().warning}>
+              <text fg={colors().warning} selectable={false}>
                 {t("priceChangesSummary", {
                   t: pricingStore()!.history[0].summary.total,
                   a: pricingStore()!.history[0].summary.added,
@@ -750,10 +750,10 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
               </text>
             </Show>
             <Show when={changedModels().size > 0}>
-              <text fg={colors().muted}>{"绿=新增 蓝=价格 橙=限额·点击展开"}</text>
+              <text fg={colors().muted} selectable={false}>{"绿=新增 蓝=价格 橙=限额·点击展开"}</text>
             </Show>
             <Show when={pricingStore() && pricingStore()!.history.length > 0 && pricingStore()!.history[0].summary.total > 0}>
-              <text fg={colors().muted}>
+              <text fg={colors().muted} selectable={false}>
                 {`${t("changelogTitle")} (${new Date(pricingStore()!.history[0].fetchTime).toLocaleTimeString()})`}
               </text>
               {pricingStore()!.history[0].changes.slice(0, 12).map((c) => {
@@ -765,12 +765,12 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
                   : c.type === "removed" ? colors().error
                   : c.type === "pricing" ? colors().primary
                   : colors().warning
-                return <text fg={fg}>{`  ${label} ${abbreviateName(c.modelName, 20)}`}</text>
+                return <text fg={fg} selectable={false}>{`  ${label} ${abbreviateName(c.modelName, 20)}`}</text>
               })}
             </Show>
           </Show>
         }>
-          <text fg={colors().muted}>{t("priceLoading")}</text>
+          <text fg={colors().muted} selectable={false}>{t("priceLoading")}</text>
         </Show>
       </Show>
     </box>
@@ -805,7 +805,7 @@ function runConfigDialog(api: TuiPluginApi, dialog: any): void {
     <api.ui.DialogPrompt
       title={t("wsPromptTitle")}
       description={() => (
-        <text>{t("wsPromptDesc")}</text>
+        <text selectable={false}>{t("wsPromptDesc")}</text>
       )}
       placeholder={t("wsPlaceholder")}
       onConfirm={(value) => {
@@ -816,7 +816,7 @@ function runConfigDialog(api: TuiPluginApi, dialog: any): void {
           <api.ui.DialogPrompt
             title={t("cookiePromptTitle")}
             description={() => (
-              <text>{t("cookiePromptDesc")}</text>
+              <text selectable={false}>{t("cookiePromptDesc")}</text>
             )}
             placeholder={t("cookiePlaceholder")}
             onConfirm={(val) => {
@@ -938,7 +938,7 @@ function runSettingsDialog(api: TuiPluginApi, dialog: any): void {
             dialog2?.replace(() => (
               <api.ui.DialogPrompt
                 title={t("settingsRefreshUsage")}
-                description={() => <text>{"输入秒数（默认 60）"}</text>}
+                description={() => <text selectable={false}>{"输入秒数（默认 60）"}</text>}
                 placeholder="60"
                 onConfirm={(val) => {
                   const sec = Number(val.trim())
@@ -955,7 +955,7 @@ function runSettingsDialog(api: TuiPluginApi, dialog: any): void {
             dialog2?.replace(() => (
               <api.ui.DialogPrompt
                 title={t("settingsRefreshPricing")}
-                description={() => <text>{"输入秒数（默认 1800）"}</text>}
+                description={() => <text selectable={false}>{"输入秒数（默认 1800）"}</text>}
                 placeholder="1800"
                 onConfirm={(val) => {
                   const sec = Number(val.trim())

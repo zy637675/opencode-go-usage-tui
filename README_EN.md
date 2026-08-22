@@ -122,7 +122,7 @@ The cookie is valid for about 1 year; get a new one after it expires.
 - **`/go-lang`**: switch between 中文 / English
 - Usage above the threshold (default 80%, adjustable via `OPENCODE_GO_WARN_THRESHOLD`) is shown in red
 - Click the panel title to collapse/expand
-- The panel title shows the current plugin version (e.g. `v1.3.3`)
+- The panel title shows the current plugin version (e.g. `v1.3.4`)
 
 ## Model request limits panel
 

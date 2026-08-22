@@ -2,11 +2,11 @@
 import { createComponent as _$createComponent } from "@opentui/solid";
 import { memo as _$memo } from "@opentui/solid";
 import { use as _$use } from "@opentui/solid";
-import { setProp as _$setProp } from "@opentui/solid";
 import { effect as _$effect } from "@opentui/solid";
 import { createTextNode as _$createTextNode } from "@opentui/solid";
 import { insertNode as _$insertNode } from "@opentui/solid";
 import { insert as _$insert } from "@opentui/solid";
+import { setProp as _$setProp } from "@opentui/solid";
 import { createElement as _$createElement } from "@opentui/solid";
 import { createSignal, createEffect, onMount, onCleanup, Show } from "solid-js";
 import { readFileSync as readFileSync2, writeFileSync as writeFileSync2, mkdirSync as mkdirSync2, renameSync, existsSync as existsSync2 } from "node:fs";
@@ -488,7 +488,7 @@ function updatePricingStore(newData) {
 }
 
 // src/index.tsx
-var VERSION = "1.3.3";
+var VERSION = "1.3.4";
 var CHECK_INTERVAL = Number(process?.env?.OPENCODE_GO_CHECK_INTERVAL ?? 6e4);
 var WARN_THRESHOLD = Number(process?.env?.OPENCODE_GO_WARN_THRESHOLD ?? 0.8);
 var CONFIG_DIR = process?.env?.OPENCODE_CONFIG_DIR || (process?.env?.USERPROFILE ? `${process.env.USERPROFILE}\\.config\\opencode` : "") || process?.env?.HOME + "/.config/opencode";
@@ -906,6 +906,7 @@ function GoUsagePanel(props) {
       _$insertNode(_el$, _el$5);
       _$insertNode(_el$, _el$7);
       _$insertNode(_el$, _el$9);
+      _$setProp(_el$, "selectable", false);
       _$insert(_el$2, label);
       _$insert(_el$3, () => " ".repeat(pad + 1));
       _$insert(_el$4, () => progressBar(u.usagePercent, barW()));
@@ -993,6 +994,7 @@ function GoUsagePanel(props) {
       get children() {
         return [(() => {
           var _el$20 = _$createElement("text");
+          _$setProp(_el$20, "selectable", false);
           _$insert(_el$20, sep);
           _$effect((_$p) => _$setProp(_el$20, "fg", colors().muted, _$p));
           return _el$20;
@@ -1003,11 +1005,13 @@ function GoUsagePanel(props) {
           get children() {
             return [(() => {
               var _el$21 = _$createElement("text");
+              _$setProp(_el$21, "selectable", false);
               _$insert(_el$21, () => t("notConfigured"));
               _$effect((_$p) => _$setProp(_el$21, "fg", colors().warning, _$p));
               return _el$21;
             })(), (() => {
               var _el$22 = _$createElement("text");
+              _$setProp(_el$22, "selectable", false);
               _$insert(_el$22, () => t("notConfiguredHint"));
               _$effect((_$p) => _$setProp(_el$22, "fg", colors().muted, _$p));
               return _el$22;
@@ -1029,6 +1033,7 @@ function GoUsagePanel(props) {
                   },
                   get children() {
                     var _el$29 = _$createElement("text");
+                    _$setProp(_el$29, "selectable", false);
                     _$insert(_el$29, () => t("loading"));
                     _$effect((_$p) => _$setProp(_el$29, "fg", colors().muted, _$p));
                     return _el$29;
@@ -1040,6 +1045,7 @@ function GoUsagePanel(props) {
                   var _el$25 = _$createElement("text"), _el$26 = _$createElement("span"), _el$27 = _$createTextNode(` `), _el$28 = _$createElement("span");
                   _$insertNode(_el$25, _el$26);
                   _$insertNode(_el$25, _el$28);
+                  _$setProp(_el$25, "selectable", false);
                   _$insertNode(_el$26, _el$27);
                   _$insert(_el$26, () => t("updatedAt"), _el$27);
                   _$insert(_el$28, lastUpdated);
@@ -1064,11 +1070,13 @@ function GoUsagePanel(props) {
           get children() {
             return [(() => {
               var _el$23 = _$createElement("text");
+              _$setProp(_el$23, "selectable", false);
               _$insert(_el$23, error);
               _$effect((_$p) => _$setProp(_el$23, "fg", colors().error, _$p));
               return _el$23;
             })(), (() => {
               var _el$24 = _$createElement("text");
+              _$setProp(_el$24, "selectable", false);
               _$insert(_el$24, () => t("reconfigureHint"));
               _$effect((_$p) => _$setProp(_el$24, "fg", colors().muted, _$p));
               return _el$24;
@@ -1235,6 +1243,7 @@ function PricePanel(props) {
     const row = (() => {
       var _el$30 = _$createElement("text");
       _$setProp(_el$30, "fg", fg);
+      _$setProp(_el$30, "selectable", false);
       _$setProp(_el$30, "onMouseUp", (e) => {
         e.preventDefault();
         setExpandedId(expanded ? null : m.id);
@@ -1262,6 +1271,7 @@ function PricePanel(props) {
         const isLastTier = ti === tiers.length - 1;
         lines.push((() => {
           var _el$31 = _$createElement("text");
+          _$setProp(_el$31, "selectable", false);
           _$insert(_el$31, () => `  \u251C ${t("priceTier")}: ${v.label}`);
           _$effect((_$p) => _$setProp(_el$31, "fg", colors().muted, _$p));
           return _el$31;
@@ -1272,6 +1282,7 @@ function PricePanel(props) {
         for (const [fl, fv] of fields) {
           lines.push((() => {
             var _el$32 = _$createElement("text");
+            _$setProp(_el$32, "selectable", false);
             _$insert(_el$32, () => pad13(`  ${inner} ${fl}:`) + fv);
             _$effect((_$p) => _$setProp(_el$32, "fg", colors().muted, _$p));
             return _el$32;
@@ -1284,6 +1295,7 @@ function PricePanel(props) {
       for (const [fl, fv] of fields) {
         lines.push((() => {
           var _el$33 = _$createElement("text");
+          _$setProp(_el$33, "selectable", false);
           _$insert(_el$33, () => pad13(`  \u251C ${fl}:`) + fv);
           _$effect((_$p) => _$setProp(_el$33, "fg", colors().muted, _$p));
           return _el$33;
@@ -1295,6 +1307,7 @@ function PricePanel(props) {
     for (const [fl, fv] of limitFields) {
       lines.push((() => {
         var _el$34 = _$createElement("text");
+        _$setProp(_el$34, "selectable", false);
         _$insert(_el$34, () => pad13(`  \u251C ${fl}:`) + fv);
         _$effect((_$p) => _$setProp(_el$34, "fg", colors().muted, _$p));
         return _el$34;
@@ -1305,6 +1318,7 @@ function PricePanel(props) {
       const conn = i < meta.length - 1 ? "\u251C" : "\u2514";
       lines.push((() => {
         var _el$35 = _$createElement("text");
+        _$setProp(_el$35, "selectable", false);
         _$insert(_el$35, () => pad13(`  ${conn} ${ml}:`) + mv);
         _$effect((_$p) => _$setProp(_el$35, "fg", colors().muted, _$p));
         return _el$35;
@@ -1362,6 +1376,7 @@ function PricePanel(props) {
     _$insertNode(_el$37, _el$38);
     _$insertNode(_el$37, _el$39);
     _$insertNode(_el$37, _el$44);
+    _$setProp(_el$37, "selectable", false);
     _$setProp(_el$37, "onMouseUp", () => setOpen((o) => !o));
     _$insert(_el$38, () => open() ? "\u25BC " : "\u25B6 ");
     _$insertNode(_el$39, _el$40);
@@ -1389,11 +1404,13 @@ function PricePanel(props) {
       get children() {
         return [(() => {
           var _el$45 = _$createElement("text");
+          _$setProp(_el$45, "selectable", false);
           _$insert(_el$45, () => justify(t("priceModelCol"), t("priceReqs")));
           _$effect((_$p) => _$setProp(_el$45, "fg", colors().muted, _$p));
           return _el$45;
         })(), (() => {
           var _el$46 = _$createElement("text");
+          _$setProp(_el$46, "selectable", false);
           _$insert(_el$46, sep);
           _$effect((_$p) => _$setProp(_el$46, "fg", colors().muted, _$p));
           return _el$46;
@@ -1409,6 +1426,7 @@ function PricePanel(props) {
               get fallback() {
                 return (() => {
                   var _el$53 = _$createElement("text");
+                  _$setProp(_el$53, "selectable", false);
                   _$insert(_el$53, () => t("priceLoading"));
                   _$effect((_$p) => _$setProp(_el$53, "fg", colors().muted, _$p));
                   return _el$53;
@@ -1419,6 +1437,7 @@ function PricePanel(props) {
                   return cfg().focusModels.length === 0 || cfg().focusModels.includes(m.id);
                 }).map((m) => renderLimitRow(m)) : null), (() => {
                   var _el$48 = _$createElement("text");
+                  _$setProp(_el$48, "selectable", false);
                   _$insert(_el$48, () => justify(t("priceUpdated"), new Date(sharedPricing().fetchTime).toLocaleTimeString()));
                   _$effect((_$p) => _$setProp(_el$48, "fg", colors().muted, _$p));
                   return _el$48;
@@ -1428,6 +1447,7 @@ function PricePanel(props) {
                   },
                   get children() {
                     var _el$49 = _$createElement("text");
+                    _$setProp(_el$49, "selectable", false);
                     _$insert(_el$49, () => t("priceChangesSummary", {
                       t: pricingStore().history[0].summary.total,
                       a: pricingStore().history[0].summary.added,
@@ -1444,6 +1464,7 @@ function PricePanel(props) {
                   get children() {
                     var _el$50 = _$createElement("text");
                     _$insertNode(_el$50, _$createTextNode(`\u7EFF=\u65B0\u589E \u84DD=\u4EF7\u683C \u6A59=\u9650\u989D\xB7\u70B9\u51FB\u5C55\u5F00`));
+                    _$setProp(_el$50, "selectable", false);
                     _$effect((_$p) => _$setProp(_el$50, "fg", colors().muted, _$p));
                     return _el$50;
                   }
@@ -1454,6 +1475,7 @@ function PricePanel(props) {
                   get children() {
                     return [(() => {
                       var _el$52 = _$createElement("text");
+                      _$setProp(_el$52, "selectable", false);
                       _$insert(_el$52, () => `${t("changelogTitle")} (${new Date(pricingStore().history[0].fetchTime).toLocaleTimeString()})`);
                       _$effect((_$p) => _$setProp(_el$52, "fg", colors().muted, _$p));
                       return _el$52;
@@ -1463,6 +1485,7 @@ function PricePanel(props) {
                       return (() => {
                         var _el$54 = _$createElement("text");
                         _$setProp(_el$54, "fg", fg);
+                        _$setProp(_el$54, "selectable", false);
                         _$insert(_el$54, () => `  ${label} ${abbreviateName(c.modelName, 20)}`);
                         return _el$54;
                       })();
@@ -1474,6 +1497,7 @@ function PricePanel(props) {
           },
           get children() {
             var _el$47 = _$createElement("text");
+            _$setProp(_el$47, "selectable", false);
             _$insert(_el$47, () => t("priceLoading"));
             _$effect((_$p) => _$setProp(_el$47, "fg", colors().muted, _$p));
             return _el$47;
@@ -1540,6 +1564,7 @@ function runConfigDialog(api, dialog) {
     },
     description: () => (() => {
       var _el$55 = _$createElement("text");
+      _$setProp(_el$55, "selectable", false);
       _$insert(_el$55, () => t("wsPromptDesc"));
       return _el$55;
     })(),
@@ -1561,6 +1586,7 @@ function runConfigDialog(api, dialog) {
         },
         description: () => (() => {
           var _el$56 = _$createElement("text");
+          _$setProp(_el$56, "selectable", false);
           _$insert(_el$56, () => t("cookiePromptDesc"));
           return _el$56;
         })(),
@@ -1712,6 +1738,7 @@ function runSettingsDialog(api, dialog) {
             description: () => (() => {
               var _el$57 = _$createElement("text");
               _$insertNode(_el$57, _$createTextNode(`\u8F93\u5165\u79D2\u6570\uFF08\u9ED8\u8BA4 60\uFF09`));
+              _$setProp(_el$57, "selectable", false);
               return _el$57;
             })(),
             placeholder: "60",
@@ -1741,6 +1768,7 @@ function runSettingsDialog(api, dialog) {
             description: () => (() => {
               var _el$59 = _$createElement("text");
               _$insertNode(_el$59, _$createTextNode(`\u8F93\u5165\u79D2\u6570\uFF08\u9ED8\u8BA4 1800\uFF09`));
+              _$setProp(_el$59, "selectable", false);
               return _el$59;
             })(),
             placeholder: "1800",
