@@ -12,10 +12,12 @@ Bilingual UI (Chinese / English) — switch with `/go-lang`, or pick a language 
 
 ## Features
 
-- **Two independent panels**: `Go Usage` (quota percentage + progress bar) + `Model Pricing` (request limits table), each collapsible independently
-- **Model request limits**: scrapes real-time 5h / weekly / monthly request caps per model from opencode.ai/docs/go (no login required)
+- **Two independent panels**: `Go Usage` (quota percentage + progress bar) + `Model Limits`, each collapsible independently
+- **Model limits at a glance**: collapsed rows show each model's usage cap ($); click a row to expand pricing details and full request caps (5h / weekly / monthly)
+- **Tiered pricing display**: models priced by context tiers (e.g. GPT 5.6 Luna ≤272K / >272K, DeepSeek V4 Off-Peak / Peak) list input/output/cache prices per tier
+- **Change highlights & changelog**: added=green, price change=blue, limit change=orange; expand to see ↑/↓ arrows per tier; recent change details listed at panel bottom
 - **Focused models**: use `/go-settings` to whitelist only the models you care about
-- **Adjustable refresh intervals**: set usage and pricing refresh intervals via `/go-settings` (in seconds)
+- **Adjustable refresh intervals**: set usage and limit refresh intervals via `/go-settings` (in seconds)
 - **Secure storage**: auth cookie encrypted with AES-256-GCM, legacy plaintext auto-migrated
 - **Change alerts**: toast notification when prices/limits change; last 10 changes kept
 
@@ -100,10 +102,10 @@ Create `~/.config/opencode/go-usage-config.json` manually:
 | Field | Description |
 | ----- | ----------- |
 | `ui.usage_panel` | Show/hide usage panel (default true) |
-| `ui.price_panel` | Show/hide pricing panel (default true) |
+| `ui.price_panel` | Show/hide limits panel (default true) |
 | `focus_models` | Focused model whitelist (empty array shows all) |
 | `refresh_interval_sec` | Usage refresh interval in seconds (default 60) |
-| `pricing_interval_sec` | Pricing refresh interval in seconds (default 1800) |
+| `pricing_interval_sec` | Limit refresh interval in seconds (default 1800) |
 
 ## Getting the auth cookie
 
@@ -116,18 +118,24 @@ The cookie is valid for about 1 year; get a new one after it expires.
 ## Usage
 
 - **`/go-config`**: set workspace_id and auth cookie
-- **`/go-settings`**: set focused models, usage refresh interval, pricing refresh interval
+- **`/go-settings`**: set focused models, usage refresh interval, limit refresh interval
 - **`/go-lang`**: switch between 中文 / English
 - Usage above the threshold (default 80%, adjustable via `OPENCODE_GO_WARN_THRESHOLD`) is shown in red
 - Click the panel title to collapse/expand
-- The panel title shows the current plugin version (e.g. `v1.3.1`)
+- The panel title shows the current plugin version (e.g. `v1.3.2`)
 
 ## Model request limits panel
 
-- Independent panel showing each model's 5h / weekly / monthly request caps, table style with values right-aligned to the panel edge
+- Collapsed rows: `model name + usage cap ($)`, justified and never wrapped; click any row to expand details
+- Expanded details (line-by-line list):
+  - Pricing — tiered models list input/output/cache-read/cache-write ($/MTok) per tier, with ↑/↓ arrows on price changes
+  - Request caps — full exact request counts for per-5h / weekly / monthly (thousands separators, e.g. `2,050`)
+  - Metadata — SDK, data retention, training usage
 - Scraped live from opencode.ai/docs/go (public data, no login)
 - Auto-refreshes every 30 minutes by default (adjustable via `/go-settings` or `pricing_interval_sec`)
-- Each refresh diffs against the last snapshot; toast on change; last 10 changes kept in `go-pricing-data.json`
+- Each refresh diffs against the last snapshot:
+  - Changed rows are color-coded: added=green, price change=blue, limit change=orange; click to expand details
+  - Toast alert + "limit change log" at the panel bottom; last 10 changes kept in `go-pricing-data.json`
 - When quota hits 100% (`rate-limited` status), usage and reset time still display normally - no "query failed" error
 
 ## Language

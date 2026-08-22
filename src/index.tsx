@@ -399,7 +399,7 @@ function GoUsagePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX
           }, 100)
         }}
       >
-        <text onMouseUp={() => setOpen(o => !o)}>
+      <text selectable={false} onMouseUp={(e) => { e.preventDefault(); setOpen(o => !o) }}>
           <span style={{ fg: colors().muted }}>{open() ? "\u25bc " : "\u25b6 "}</span>
           <span style={{ fg: colors().primary }}><b>{t("panelTitle")}</b></span>
           <span style={{ fg: colors().muted }}> v{VERSION}</span>
@@ -445,13 +445,21 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
   const [priceError, setPriceError] = createSignal("")
   const [priceLoading, setPriceLoading] = createSignal(false)
   const [panelWidth, setPanelWidth] = createSignal(24)
+  // 记录变化的模型：modelId -> 变化类别集合（added/pricing/limits），用于行高亮与颜色区分
+  const [changedModels, setChangedModels] = createSignal<Map<string, Set<string>>>(new Map<string, Set<string>>())
+  // 行内展开：当前展开的模型 id（单选 accordion）
+  const [expandedId, setExpandedId] = createSignal<string | null>(null)
+  // 挂载后延迟校正：首帧 boxEl.width 尚未测量，布局完成后再触发一次重渲染以拿到真实宽度
+  const [mounted, setMounted] = createSignal(false)
   const [cfg, setCfg] = createSignal<LoadedConfig>(loadConfig())
   createEffect(() => { void configTick(); setCfg(loadConfig()) })
   let boxEl: any
   let priceController: AbortController | null = null
 
-  // 强制同步 panelWidth 与 box 真实宽度（visual-cache 模式，避免首次不触发 onSizeChange）
+  onMount(() => { setTimeout(() => setMounted(true), 100) })
+  // 强制同步 panelWidth 与 box 真实宽度（依赖 mounted，布局完成后重跑一次）
   createEffect(() => {
+    mounted()
     if (boxEl && typeof boxEl.width === "number" && boxEl.width > 0) {
       setPanelWidth(Math.max(20, boxEl.width))
     }
@@ -472,6 +480,14 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
       if (prev && prev.fetchTime !== data.fetchTime) {
         const diff = comparePricing(prev, data)
         if (diff.hasChanges) {
+          const m = new Map<string, Set<string>>()
+          for (const c of diff.changes) {
+            if (c.type === "removed") continue
+            const cat = c.type === "added" ? "added" : c.type === "pricing" ? "pricing" : "limits"
+            if (!m.has(c.modelId)) m.set(c.modelId, new Set())
+            m.get(c.modelId)!.add(cat)
+          }
+          setChangedModels(m)
           props.api.toast({
             variant: "info",
             title: t("priceChanged"),
@@ -479,11 +495,14 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
               t: diff.summary.total,
               a: diff.summary.added,
               r: diff.summary.removed,
-              p: diff.summary.priceChanges,
               l: diff.summary.limitChanges,
             }),
           })
+        } else {
+          setChangedModels(new Map<string, Set<string>>())
         }
+      } else {
+        setChangedModels(new Map<string, Set<string>>())
       }
     } catch {
       setPriceError(t("priceError"))
@@ -491,11 +510,6 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
       setPriceLoading(false)
       priceController = null
     }
-  }
-
-  function formatCount(n: number): string {
-    if (n >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, "") + "k"
-    return String(n)
   }
 
   function visualPadEnd(s: string, w: number): string {
@@ -528,13 +542,92 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
   }
 
   function renderLimitRow(m: ModelPrice) {
+    const cats = changedModels().get(m.id)
+    const expanded = expandedId() === m.id
     const name = abbreviateName(m.name, 18)
-    const req = `${formatCount(m.limits.fiveHour)}/${formatCount(m.limits.weekly)}/${formatCount(m.limits.monthly)}`
-    return (
-      <text>
-        <span style={{ fg: colors().text }}>{justify(name, req)}</span>
+    const req = m.usageLimit != null ? `$${m.usageLimit}` : "\u2014"
+    // 仅用颜色区分，不改缩进，名称始终与表头对齐
+    // 新增=绿色；价格变化=主色；限额/用量上限变化=橙色；普通行=常规色
+    const fg = cats?.has("added") ? colors().success
+      : cats?.has("pricing") ? colors().primary
+      : cats?.has("limits") ? colors().warning
+      : colors().text
+    // 行尾展开指示符（右对齐，不挤占名称列）
+    const ind = expanded ? " \u25be" : " \u25b8"
+    const row = (
+      <text fg={fg} selectable={false} onMouseUp={(e) => { e.preventDefault(); setExpandedId(expanded ? null : m.id) }}>
+        {justify(name, req + ind)}
       </text>
     )
+    if (!expanded) return row
+    return <>{row}{renderPriceDetail(m)}</>
+  }
+
+  // 行内展开的价格+元数据详情（垂直清单，字段含涨跌箭头）
+  // 多档模型按档位逐块展示；单档模型维持紧凑四行
+  function renderPriceDetail(m: ModelPrice): JSX.Element[] {
+    const prev = pricingStore()?.previous?.models.find((x) => x.id === m.id)
+    const prevVariants = prev?.variants
+    const arrow = (cur: number | null, old: number | null) => {
+      if (old == null || cur == null || old === cur) return ""
+      return cur > old ? " \u2191" : " \u2193"
+    }
+    const fmt = (cur: number | null, old: number | null) =>
+      (cur == null ? "-" : `$${cur} /MTok${arrow(cur, old)}`)
+    const pad13 = (s: string) => visualPadEnd(s, 13)
+    const lines: JSX.Element[] = []
+    const tiers = m.variants
+    const hasTiers = tiers.length > 1
+
+    if (hasTiers) {
+      tiers.forEach((v, ti) => {
+        const isLastTier = ti === tiers.length - 1
+        lines.push(<text fg={colors().muted}>{`  \u251c ${t("priceTier")}: ${v.label}`}</text>)
+        const inner = isLastTier ? " " : "\u2502"
+        const prevV = prevVariants?.find((p) => p.label === v.label) ?? prevVariants?.[ti]
+        const fields: [string, string][] = [
+          [t("priceInput"), fmt(v.pricing.input, prevV?.pricing.input)],
+          [t("priceOutput"), fmt(v.pricing.output, prevV?.pricing.output)],
+          [t("priceCacheRead"), fmt(v.pricing.cachedRead, prevV?.pricing.cachedRead)],
+          [t("priceCacheWrite"), fmt(v.pricing.cachedWrite, prevV?.pricing.cachedWrite)],
+        ]
+        for (const [fl, fv] of fields) {
+          lines.push(<text fg={colors().muted}>{pad13(`  ${inner} ${fl}:`) + fv}</text>)
+        }
+      })
+    } else {
+      const v = tiers[0]
+      const fields: [string, string][] = [
+        [t("priceInput"), fmt(v.pricing.input, prev?.pricing.input)],
+        [t("priceOutput"), fmt(v.pricing.output, prev?.pricing.output)],
+        [t("priceCacheRead"), fmt(v.pricing.cachedRead, prev?.pricing.cachedRead)],
+        [t("priceCacheWrite"), fmt(v.pricing.cachedWrite, prev?.pricing.cachedWrite)],
+      ]
+      for (const [fl, fv] of fields) {
+        lines.push(<text fg={colors().muted}>{pad13(`  \u251c ${fl}:`) + fv}</text>)
+      }
+    }
+
+    const fmtFull = (n: number) => (n > 0 ? n.toLocaleString("en-US") : "\u2014")
+    const limitFields: [string, string][] = [
+      [t("priceReq5h"), fmtFull(m.limits.fiveHour)],
+      [t("priceReqWeek"), fmtFull(m.limits.weekly)],
+      [t("priceReqMonth"), fmtFull(m.limits.monthly)],
+    ]
+    for (const [fl, fv] of limitFields) {
+      lines.push(<text fg={colors().muted}>{pad13(`  \u251c ${fl}:`) + fv}</text>)
+    }
+
+    const meta: [string, string][] = [
+      [t("priceSdk"), m.sdk || "-"],
+      [t("priceRetention"), m.retention || "-"],
+      [t("priceTraining"), m.training || "-"],
+    ]
+    meta.forEach(([ml, mv], i) => {
+      const conn = i < meta.length - 1 ? "\u251c" : "\u2514"
+      lines.push(<text fg={colors().muted}>{pad13(`  ${conn} ${ml}:`) + mv}</text>)
+    })
+    return lines
   }
 
   const [pal, setPal] = createSignal<Record<string, string>>({ ...FALLBACK })
@@ -612,10 +705,28 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
                   t: pricingStore()!.history[0].summary.total,
                   a: pricingStore()!.history[0].summary.added,
                   r: pricingStore()!.history[0].summary.removed,
-                  p: pricingStore()!.history[0].summary.priceChanges,
                   l: pricingStore()!.history[0].summary.limitChanges,
                 })}
               </text>
+            </Show>
+            <Show when={changedModels().size > 0}>
+              <text fg={colors().muted}>{"绿=新增 蓝=价格 橙=限额·点击展开"}</text>
+            </Show>
+            <Show when={pricingStore() && pricingStore()!.history.length > 0 && pricingStore()!.history[0].summary.total > 0}>
+              <text fg={colors().muted}>
+                {`${t("changelogTitle")} (${new Date(pricingStore()!.history[0].fetchTime).toLocaleTimeString()})`}
+              </text>
+              {pricingStore()!.history[0].changes.slice(0, 12).map((c) => {
+                const label = c.type === "added" ? t("typeAdded")
+                  : c.type === "removed" ? t("typeRemoved")
+                  : c.type === "pricing" ? t("typePricing")
+                  : t("typeLimits")
+                const fg = c.type === "added" ? colors().success
+                  : c.type === "removed" ? colors().error
+                  : c.type === "pricing" ? colors().primary
+                  : colors().warning
+                return <text fg={fg}>{`  ${label} ${abbreviateName(c.modelName, 20)}`}</text>
+              })}
             </Show>
           </Show>
         }>

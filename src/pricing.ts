@@ -180,7 +180,8 @@ export async function fetchPricing(): Promise<PricingData> {
   }
 
   // 以限额表为准构建模型列表（限额表是权威的当前模型来源）
-  const models: ModelPrice[] = []
+  // 同一个 normalizeName(key) 只保留一个模型，若限额表出现分档行则合并 variants，避免重复
+  const modelMap = new Map<string, ModelPrice>()
   for (const row of limitRows.slice(1)) {
     if (row.length < 4) continue
     const name = row[0]
@@ -205,7 +206,7 @@ export async function fetchPricing(): Promise<PricingData> {
     const allReads = variants.map((v) => v.pricing.cachedRead).filter((v): v is number => v !== null)
     const allWrites = variants.map((v) => v.pricing.cachedWrite).filter((v): v is number => v !== null)
 
-    models.push({
+    const model: ModelPrice = {
       id,
       name,
       variants,
@@ -225,8 +226,21 @@ export async function fetchPricing(): Promise<PricingData> {
       sdk: endpointRow ? (endpointRow[3] || "") : "",
       training: retentionRow ? (retentionRow[1] || "") : "",
       retention: retentionRow ? (retentionRow[2] || "") : "",
-    })
+    }
+
+    if (modelMap.has(key)) {
+      const existing = modelMap.get(key)!
+      const merged = new Map(existing.variants.map((v) => [v.label, v]))
+      for (const v of model.variants) if (!merged.has(v.label)) merged.set(v.label, v)
+      const mv = [...merged.values()]
+      existing.variants = mv
+      if (mv.length === 1) existing.pricing = mv[0].pricing
+      modelMap.set(key, existing)
+    } else {
+      modelMap.set(key, model)
+    }
   }
+  const models = [...modelMap.values()]
 
   return { fetchTime: new Date().toISOString(), models }
 }
