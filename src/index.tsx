@@ -168,6 +168,12 @@ const t = createT(() => langCode())
 
 // 模块级共享价格数据：PricePanel 抓取后写入，/go-settings 设置关注模型时读取
 const [sharedPricing, setSharedPricing] = createSignal<PricingData | null>(null)
+// 价格轮询单例闸门：/session 切换会重复挂载 PricePanel 且宿主可能不销毁旧实例，
+// 全进程仅允许首个实例启动轮询，防止计时器叠加导致渲染风暴与卡死
+let pricingPollStarted = false
+let pricingBootTimer: ReturnType<typeof setTimeout> | null = null
+let pricingPollTimer: ReturnType<typeof setInterval> | null = null
+let pricingPollOwner: object | null = null
 
 function kvTryGet(api: TuiPluginApi, key: string): string | undefined {
   try { return api.kv.get<string>(key) } catch { return undefined }
@@ -204,16 +210,16 @@ async function fetchUsage(workspaceId: string, authCookie: string, signal?: Abor
       }),
       signal,
     })
+    const text = await res.text()
     if (!res.ok) {
       if (res.status === 302) return { error: "cookie_expired" } as Usage
       return null
     }
-    const text = await res.text()
     if (text.includes("/auth/authorize") || text.includes("location")) {
       return { error: "cookie_expired" } as Usage
     }
     const extract = (key: string): { resetInSec: number; usagePercent: number } | null => {
-      const m = text.match(new RegExp(`${key}:[^}]*?\\{status:"[^"]*",resetInSec:(\\d+),usagePercent:(\\d+)\\}`))
+      const m = text.match(new RegExp(`${key}:[^}]*?\\{status:"[^"]*",resetInSec:(\\d+),usagePercent:([\\d.]+)`))
       if (!m) return null
       return { resetInSec: Number(m[1]), usagePercent: Number(m[2]) }
     }
@@ -257,6 +263,29 @@ function visualWidth(s: string): number {
   }
   return w
 }
+
+// ==== 全局崩溃捕获网：插件自身的未捕获异常不应拖垮整个 opencode ====
+try {
+  ;(process as any).on("unhandledRejection", (e: unknown) => {
+    console.error("[opencode-go-usage-tui] unhandledRejection:", e)
+  })
+  ;(process as any).on("uncaughtException", (e: Error) => {
+    console.error("[opencode-go-usage-tui] uncaughtException:", e)
+  })
+} catch {}
+
+// ==== 窄屏保护：仿原生"窄窗隐藏侧栏"行为 ====
+// 终端总列数低于阈值时整体隐藏两个面板，让出空间给主区（阈值可调）
+const SIDEBAR_MIN_COLS = 90
+const [termCols, setTermCols] = createSignal<number>(
+  (typeof process !== "undefined" && (process as any).stdout?.columns) || 100
+)
+try {
+  ;(process as any).stdout.on("resize", () => {
+    const c = (((process as any).stdout?.columns as number) | 0)
+    if (c > 0) setTermCols(c)
+  })
+} catch {}
 
 const FALLBACK = {
   primary: "#8B9DAF",
@@ -321,6 +350,8 @@ function GoUsagePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX
       setUsage(u)
       setLastUpdated(new Date().toLocaleTimeString())
       setError("")
+    } catch {
+      setError(t("queryFailed"))
     } finally {
       if (timeoutId) { clearTimeout(timeoutId); timeoutId = null }
       isRefreshing = false
@@ -330,13 +361,13 @@ function GoUsagePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX
   onMount(() => {
     refresh()
     const timer = setInterval(refresh, loadConfig().refreshIntervalMs)
-    const stopWatch = createEffect(() => {
+    // 配置变更时重新取数（createEffect 无返回值，卸载随组件 owner 自动销毁）
+    createEffect(() => {
       void configTick()
       refresh()
     })
     onCleanup(() => {
       clearInterval(timer)
-      stopWatch()
       cleanupPendingRequest()
       if (resizeTimeout) { clearTimeout(resizeTimeout); resizeTimeout = null }
     })
@@ -382,7 +413,9 @@ function GoUsagePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX
 
   const sep = () => "\u2500".repeat(Math.max(1, panelWidth() - 4))
 
+  // 窄屏保护：终端总列数不足时整体隐藏（仿原生侧栏隐藏行为，最大化后恢复）
   return (
+    <Show when={termCols() >= SIDEBAR_MIN_COLS}>
     <box
       border
       borderColor={colors().border}
@@ -394,8 +427,11 @@ function GoUsagePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX
         onSizeChange={() => {
           if (resizeTimeout) clearTimeout(resizeTimeout)
           resizeTimeout = setTimeout(() => {
-            const w = boxEl ? Math.max(20, boxEl.width ?? 24) : 24
-            setPanelWidth(w)
+            if (!boxEl) return
+            const w = Math.max(20, boxEl.width ?? 24)
+            // 仅在宽度真正变化时才更新：重渲染引起的高度变化也会触发 onSizeChange，
+            // 若不守卫会陷入"重渲染→盒子变高→onSizeChange→重渲染"的死循环
+            if (w !== panelWidth()) setPanelWidth(w)
           }, 100)
         }}
       >
@@ -436,8 +472,9 @@ function GoUsagePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX
           </Show>
         </Show>
       </box>
-    )
-  }
+    </Show>
+  )
+}
 
 function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.Element {
   const [open, setOpen] = createSignal(true)
@@ -485,7 +522,9 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
 // 产生"模型间空行"。单次延时可能早于布局完成而浪费唯一机会，故循环重试，
   // 宽度就绪那一刻强制重渲染自愈（上限 50 次 × 80ms 防泄漏）
   let widthSyncTimer: ReturnType<typeof setTimeout> | null = null
+  let resizeTimeout: ReturnType<typeof setTimeout> | null = null
   onMount(() => {
+    // —— 宽度同步轮询 ——
     let tries = 0
     const syncWidth = () => {
       tries++
@@ -499,8 +538,36 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
       if (tries < 50) widthSyncTimer = setTimeout(syncWidth, 80)
     }
     widthSyncTimer = setTimeout(syncWidth, 30)
+
+    // —— 首次加载 + 轮询单例启动 ——
+    // 全进程仅首个实例启动；数据信号 sharedPricing 为模块级，实例间共享
+    const pollOwnerToken = {}
+    if (!pricingPollStarted) {
+      pricingPollStarted = true
+      pricingPollOwner = pollOwnerToken
+      pricingBootTimer = setTimeout(() => {
+        const store = loadPricingStore()
+        if (store.current.models.length > 0) {
+          setSharedPricing(store.current)
+          setPricingStore(store)
+        }
+        refreshPricing()
+        pricingPollTimer = setInterval(() => refreshPricing(), loadConfig().pricingIntervalMs)
+      }, 2000)
+    }
+
+    // —— 卸载清理：必须嵌在 onMount 内注册（与用量面板同型）。宿主环境下
+    // 组件体顶层的 onCleanup 不触发，实例滞留使渲染子树随 /session 切换累积
+    onCleanup(() => {
+      if (widthSyncTimer) clearTimeout(widthSyncTimer)
+      if (pricingPollOwner === pollOwnerToken) {
+        if (pricingBootTimer) { clearTimeout(pricingBootTimer); pricingBootTimer = null }
+        if (pricingPollTimer) { clearInterval(pricingPollTimer); pricingPollTimer = null }
+        pricingPollOwner = null
+        pricingPollStarted = false
+      }
+    })
   })
-  onCleanup(() => { if (widthSyncTimer) clearTimeout(widthSyncTimer) })
 
   async function refreshPricing() {
     if (priceLoading()) return
@@ -686,17 +753,9 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
     return "\u2500".repeat(Math.max(1, outer - 4))
   }
 
-  setTimeout(() => {
-    const store = loadPricingStore()
-    if (store.current.models.length > 0) {
-      setSharedPricing(store.current)
-      setPricingStore(store)
-    }
-    refreshPricing()
-    setInterval(() => refreshPricing(), loadConfig().pricingIntervalMs)
-  }, 2000)
-
+  // 窄屏保护：终端总列数不足时整体隐藏（仿原生侧栏隐藏行为，最大化后恢复）
   return (
+    <Show when={termCols() >= SIDEBAR_MIN_COLS}>
     <box
       border
       borderColor={colors().border}
@@ -708,9 +767,14 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
       onSizeChange={() => {
         if (resizeTimeout) clearTimeout(resizeTimeout)
         resizeTimeout = setTimeout(() => {
-            const w = boxEl ? Math.max(20, boxEl.width ?? 24) : 24
-            setPanelWidth(w)
-            setRenderTick((v) => v + 1)
+            if (!boxEl) return
+            const w = Math.max(20, boxEl.width ?? 24)
+            // 仅在宽度真正变化时才重渲染：高度变化（重渲染引起）不应再触发，否则
+            // 缩放时会陷入"重渲染→盒子变高→onSizeChange→重渲染"的死循环
+            if (w !== panelWidth()) {
+              setPanelWidth(w)
+              setRenderTick((v) => v + 1)
+            }
           }, 100)
         }}
       >
@@ -774,6 +838,7 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
         </Show>
       </Show>
     </box>
+    </Show>
   )
 }
 
