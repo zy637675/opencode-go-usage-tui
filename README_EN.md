@@ -122,8 +122,9 @@ The cookie is valid for about 1 year; get a new one after it expires.
 - **`/go-lang`**: switch between 中文 / English
 - Usage above the threshold (default 80%, adjustable via `OPENCODE_GO_WARN_THRESHOLD`) is shown in red
 - Click the panel title to collapse/expand
+- Each of 5h / Weekly / Monthly usage has a "Show details" toggle: lists per-model occupied %, usage ($) and quota ($); multiple ranges can stay expanded at once
 - Panels auto-hide when the terminal is too narrow (< 90 columns) and restore when widened
-- The panel title shows the current plugin version (e.g. `v1.3.5`)
+- The panel title shows the current plugin version (e.g. `v1.3.6`)
 
 ## Model request limits panel
 

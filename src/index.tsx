@@ -233,6 +233,87 @@ async function fetchUsage(workspaceId: string, authCookie: string, signal?: Abor
   }
 }
 
+// ── 按模型用量明细（对齐 opencode.ai 仪表盘"模型/用量/配额/%"表） ──────────
+// 官方通过 Solid server-function 下发：GET _server?id=<函数哈希> 且带 X-Server-Id 头；
+// args 中第二个 actor 的 s 指定时间范围：rolling(5小时)/weekly/monthly
+interface ModelUsageRow {
+  model: string
+  name: string
+  cost: number          // 单位 1e-8 美元
+  quotaCost: number
+  multiplier: number
+  estimated: boolean
+  contributionPercent: number
+}
+interface UsageBreakdown {
+  usage: number
+  limit: number
+  usagePercent: number
+  rows: ModelUsageRow[]
+}
+
+const USAGE_DETAILS_ID = "ba154d05c4028a885b8c753f9def7e45d87eb982e65fa8b14254cbe636168914"
+
+async function fetchUsageBreakdown(workspaceId: string, authCookie: string, range: string, signal?: AbortSignal): Promise<UsageBreakdown | null> {
+  if (!workspaceId || !authCookie) return null
+  const args = { t: { t: 9, i: 0, l: 2, a: [{ t: 1, s: workspaceId }, { t: 1, s: range }], o: 0 }, f: 31, m: [] }
+  // 与 fetchUsage 相同的 POST 传输方式（探测确认 POST 对象体同样返回按模型数据）
+  const ctrl = new AbortController()
+  const timeout = setTimeout(() => ctrl.abort(), 8000)
+  const sig = signal ?? ctrl.signal
+  try {
+    const res = await fetch("https://opencode.ai/_server", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-server-id": USAGE_DETAILS_ID,
+        "x-server-instance": "go-usage-tui",
+        "cookie": `auth=${authCookie}`,
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+      },
+      body: JSON.stringify(args),
+      signal: sig,
+    })
+    if (!res.ok) return null
+    const text = await res.text()
+    const usageM = text.match(/usage:(\d+)/)
+    const limitM = text.match(/limit:(\d+)/)
+    const pctM = text.match(/usagePercent:([\d.]+)/)
+    // 手动扫描 + 硬上限：杜绝正则全局循环的灾难性回溯/死循环（曾致同步卡死）
+    const rows: ModelUsageRow[] = []
+    let pos = 0
+    let guard = 0
+    while (guard++ < 200) {
+      const s = text.indexOf('{model:"', pos)
+      if (s < 0) break
+      const e = text.indexOf("}", s)
+      if (e < 0 || e - s > 600) break
+      const block = text.slice(s, e + 1)
+      const nm = block.match(/model:"([^"]*)"/)
+      const name = block.match(/name:"([^"]*)"/)?.[1]
+      const cost = block.match(/cost:([\d.]+)/)?.[1]
+      const qc = block.match(/quotaCost:([\d.]+)/)?.[1]
+      const mul = block.match(/multiplier:([\d.]+)/)?.[1]
+      const est = block.match(/estimated:(!?\w+)/)?.[1]
+      const contrib = block.match(/contributionPercent:([\d.]+)/)?.[1]
+      if (nm && name != null && cost != null) {
+        rows.push({
+          model: nm[1], name, cost: Number(cost),
+          quotaCost: qc ? Number(qc) : 0, multiplier: mul ? Number(mul) : 1,
+          estimated: est === "!0" || est === "true", contributionPercent: contrib ? Number(contrib) : 0,
+        })
+      }
+      pos = e + 1
+    }
+    if (!usageM || !limitM || !pctM || rows.length === 0) return null
+    return { usage: Number(usageM[1]), limit: Number(limitM[1]), usagePercent: Number(pctM[1]), rows }
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
 function formatReset(sec: number): string {
   if (sec <= 0) return t("resetDone")
   const d = Math.floor(sec / 86400)
@@ -263,16 +344,6 @@ function visualWidth(s: string): number {
   }
   return w
 }
-
-// ==== 全局崩溃捕获网：插件自身的未捕获异常不应拖垮整个 opencode ====
-try {
-  ;(process as any).on("unhandledRejection", (e: unknown) => {
-    console.error("[opencode-go-usage-tui] unhandledRejection:", e)
-  })
-  ;(process as any).on("uncaughtException", (e: Error) => {
-    console.error("[opencode-go-usage-tui] uncaughtException:", e)
-  })
-} catch {}
 
 // ==== 窄屏保护：仿原生"窄窗隐藏侧栏"行为 ====
 // 终端总列数低于阈值时整体隐藏两个面板，让出空间给主区（阈值可调）
@@ -314,6 +385,9 @@ function GoUsagePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX
   const [lastUpdated, setLastUpdated] = createSignal("")
   const [panelWidth, setPanelWidth] = createSignal(24)
   const [cfg, setCfg] = createSignal<LoadedConfig>(loadConfig())
+  // 按模型用量明细：已展开的时间范围集合（可同时展开多个）+ 各范围缓存（undefined=未取）
+  const [detailRanges, setDetailRanges] = createSignal<Set<"rolling" | "weekly" | "monthly">>(new Set())
+  const [modelUsage, setModelUsage] = createSignal<Partial<Record<"rolling" | "weekly" | "monthly", UsageBreakdown | null>>>({})
   createEffect(() => { void configTick(); setCfg(loadConfig()) })
   let boxEl: any
   let abortController: AbortController | null = null
@@ -350,6 +424,7 @@ function GoUsagePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX
       setUsage(u)
       setLastUpdated(new Date().toLocaleTimeString())
       setError("")
+      detailRanges().forEach((r) => refreshModelUsage(r))
     } catch {
       setError(t("queryFailed"))
     } finally {
@@ -361,6 +436,7 @@ function GoUsagePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX
   onMount(() => {
     refresh()
     const timer = setInterval(refresh, loadConfig().refreshIntervalMs)
+    timer.unref?.()
     // 配置变更时重新取数（createEffect 无返回值，卸载随组件 owner 自动销毁）
     createEffect(() => {
       void configTick()
@@ -392,6 +468,86 @@ function GoUsagePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX
     if (percent >= WARN_THRESHOLD * 100) return c.error
     if (percent >= 50) return c.warning
     return c.success
+  }
+
+  // 按模型用量明细助手
+  const fmtUsd = (v: number, d = 2) => `$${(v / 1e8).toFixed(d)}`
+  const fmtPct = (v: number) => `${Math.round(v * 10) / 10}%`
+  const padEnd = (s: string, w: number) => { const cur = visualWidth(s); return cur >= w ? s : s + " ".repeat(w - cur) }
+  const padStart = (s: string, w: number) => { const cur = visualWidth(s); return cur >= w ? s : " ".repeat(w - cur) + s }
+  const abbrevName = (name: string, maxLen: number): string => {
+    if (visualWidth(name) <= maxLen) return name
+    let out = ""
+    let w = 0
+    for (const c of name) {
+      const cw = visualWidth(c)
+      if (w + cw > maxLen - 1) break
+      out += c
+      w += cw
+    }
+    return out + "\u2026"
+  }
+  async function refreshModelUsage(range: "rolling" | "weekly" | "monthly") {
+    const cfg = loadConfig()
+    if (!cfg.workspaceId || !cfg.authCookie) return
+    const data = await fetchUsageBreakdown(cfg.workspaceId, cfg.authCookie, range)
+    setModelUsage((prev) => ({ ...prev, [range]: data }))
+  }
+  function toggleDetail(range: "rolling" | "weekly" | "monthly") {
+    setDetailRanges((prev) => {
+      const next = new Set(prev)
+      if (next.has(range)) next.delete(range)
+      else next.add(range)
+      return next
+    })
+    if (modelUsage()[range] === undefined || modelUsage()[range] === null) refreshModelUsage(range)
+  }
+  const renderModelUsageTable = (range: "rolling" | "weekly" | "monthly"): JSX.Element[] => {
+    const st = modelUsage()[range]
+    if (st === undefined) return [<text fg={colors().muted} selectable={false}>{t("loading")}</text>]
+    if (st === null) return [<text fg={colors().muted} selectable={false}>{t("queryFailed")}</text>]
+    try {
+      // 模型块布局：名称+占用%一行，用量/配额各缩进一行（内容短、永不换行）
+      const avail = Math.max(12, panelWidth() - 4)
+      const pctW = Math.max(visualWidth(t("usageColPct")), ...st.rows.map((r) => visualWidth(fmtPct(r.contributionPercent))))
+      const nameW = Math.max(4, avail - pctW - 1)
+      const labelW = Math.max(visualWidth(t("usageColCost")), visualWidth(t("usageColQuota")))
+      const lines: JSX.Element[] = [
+        <text fg={colors().muted} selectable={false}>
+          {padEnd(t("usageColModel"), nameW) + " " + padStart(t("usageColPct"), pctW)}
+        </text>,
+      ]
+      for (const r of st.rows) {
+        const pct = fmtPct(r.contributionPercent)
+        const cost = fmtUsd(r.cost, 4)
+        const quota = fmtUsd(r.multiplier > 0 ? st.limit / r.multiplier : 0)
+        lines.push(
+          <text fg={colors().text} selectable={false}>
+            {padEnd(abbrevName(r.name, nameW), nameW) + " " + padStart(pct, pctW)}
+          </text>,
+          <text fg={colors().muted} selectable={false}>
+            {"  " + padEnd(t("usageColCost"), labelW) + "  " + cost}
+          </text>,
+          <text fg={colors().muted} selectable={false}>
+            {"  " + padEnd(t("usageColQuota"), labelW) + "  " + quota}
+          </text>,
+        )
+      }
+      return lines
+    } catch (e) {
+      return [<text fg={colors().error} selectable={false}>{`${t("queryFailed")} ${e}`}</text>]
+    }
+  }
+  const renderUsageBlock = (range: "rolling" | "weekly" | "monthly", label: string, u: { usagePercent: number; resetInSec: number }): JSX.Element[] => {
+    const isOpen = detailRanges().has(range)
+    return [
+      renderRow(label, u),
+      <text selectable={false} onMouseUp={(e) => { e.preventDefault(); toggleDetail(range) }}>
+        <span style={{ fg: colors().muted }}>{isOpen ? t("hideDetails") : t("showDetails")}</span>
+        <span style={{ fg: colors().muted }}> </span>
+      </text>,
+      ...(isOpen ? renderModelUsageTable(range) : []),
+    ]
   }
 
   const renderRow = (label: string, u: { usagePercent: number; resetInSec: number }) => {
@@ -458,9 +614,9 @@ function GoUsagePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX
             <Show when={configured() && usage()} fallback={
               <Show when={configured()}><text fg={colors().muted} selectable={false}>{t("loading")}</text></Show>
             }>
-              {renderRow(t("rowRolling"), usage()!.rollingUsage)}
-              {renderRow(t("rowWeekly"), usage()!.weeklyUsage)}
-              {renderRow(t("rowMonthly"), usage()!.monthlyUsage)}
+              {renderUsageBlock("rolling", t("rowRolling"), usage()!.rollingUsage)}
+              {renderUsageBlock("weekly", t("rowWeekly"), usage()!.weeklyUsage)}
+              {renderUsageBlock("monthly", t("rowMonthly"), usage()!.monthlyUsage)}
               <text selectable={false}>
                 <span style={{ fg: colors().muted }}>{t("updatedAt")} </span>
                 <span style={{ fg: colors().muted }}>{lastUpdated()}</span>
@@ -553,6 +709,7 @@ function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.E
         }
         refreshPricing()
         pricingPollTimer = setInterval(() => refreshPricing(), loadConfig().pricingIntervalMs)
+        pricingPollTimer.unref?.()
       }, 2000)
     }
 

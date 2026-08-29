@@ -1,10 +1,10 @@
 // src/index.tsx
 import { createComponent as _$createComponent } from "@opentui/solid";
-import { memo as _$memo } from "@opentui/solid";
 import { use as _$use } from "@opentui/solid";
-import { effect as _$effect } from "@opentui/solid";
 import { createTextNode as _$createTextNode } from "@opentui/solid";
 import { insertNode as _$insertNode } from "@opentui/solid";
+import { memo as _$memo } from "@opentui/solid";
+import { effect as _$effect } from "@opentui/solid";
 import { insert as _$insert } from "@opentui/solid";
 import { setProp as _$setProp } from "@opentui/solid";
 import { createElement as _$createElement } from "@opentui/solid";
@@ -19,6 +19,12 @@ var ZH_T = {
   rowRolling: "5\u5C0F\u65F6\u7528\u91CF",
   rowWeekly: "\u6BCF\u5468\u7528\u91CF",
   rowMonthly: "\u6BCF\u6708\u7528\u91CF",
+  showDetails: "\u663E\u793A\u8BE6\u60C5",
+  hideDetails: "\u9690\u85CF\u8BE6\u60C5",
+  usageColModel: "\u6A21\u578B",
+  usageColCost: "\u7528\u91CF",
+  usageColQuota: "\u914D\u989D",
+  usageColPct: "\u5360\u7528%",
   weeklyShort: "\u5468",
   updatedAt: "\u6700\u8FD1\u66F4\u65B0",
   notConfigured: "\u672A\u914D\u7F6E\u8D26\u53F7",
@@ -108,6 +114,12 @@ var EN_T = {
   rowRolling: "5h usage",
   rowWeekly: "Weekly",
   rowMonthly: "Monthly",
+  showDetails: "Show details",
+  hideDetails: "Hide details",
+  usageColModel: "Model",
+  usageColCost: "Usage",
+  usageColQuota: "Quota",
+  usageColPct: "Occupied %",
   weeklyShort: "Wk",
   updatedAt: "Updated",
   notConfigured: "Not configured",
@@ -488,7 +500,7 @@ function updatePricingStore(newData) {
 }
 
 // src/index.tsx
-var VERSION = "1.3.5";
+var VERSION = "1.3.6";
 var CHECK_INTERVAL = Number(process?.env?.OPENCODE_GO_CHECK_INTERVAL ?? 6e4);
 var WARN_THRESHOLD = Number(process?.env?.OPENCODE_GO_WARN_THRESHOLD ?? 0.8);
 var CONFIG_DIR = process?.env?.OPENCODE_CONFIG_DIR || (process?.env?.USERPROFILE ? `${process.env.USERPROFILE}\\.config\\opencode` : "") || process?.env?.HOME + "/.config/opencode";
@@ -744,6 +756,89 @@ async function fetchUsage(workspaceId, authCookie, signal) {
     return null;
   }
 }
+var USAGE_DETAILS_ID = "ba154d05c4028a885b8c753f9def7e45d87eb982e65fa8b14254cbe636168914";
+async function fetchUsageBreakdown(workspaceId, authCookie, range, signal) {
+  if (!workspaceId || !authCookie) return null;
+  const args = {
+    t: {
+      t: 9,
+      i: 0,
+      l: 2,
+      a: [{
+        t: 1,
+        s: workspaceId
+      }, {
+        t: 1,
+        s: range
+      }],
+      o: 0
+    },
+    f: 31,
+    m: []
+  };
+  const ctrl = new AbortController();
+  const timeout = setTimeout(() => ctrl.abort(), 8e3);
+  const sig = signal ?? ctrl.signal;
+  try {
+    const res = await fetch("https://opencode.ai/_server", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-server-id": USAGE_DETAILS_ID,
+        "x-server-instance": "go-usage-tui",
+        "cookie": `auth=${authCookie}`,
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+      },
+      body: JSON.stringify(args),
+      signal: sig
+    });
+    if (!res.ok) return null;
+    const text = await res.text();
+    const usageM = text.match(/usage:(\d+)/);
+    const limitM = text.match(/limit:(\d+)/);
+    const pctM = text.match(/usagePercent:([\d.]+)/);
+    const rows = [];
+    let pos = 0;
+    let guard = 0;
+    while (guard++ < 200) {
+      const s = text.indexOf('{model:"', pos);
+      if (s < 0) break;
+      const e = text.indexOf("}", s);
+      if (e < 0 || e - s > 600) break;
+      const block = text.slice(s, e + 1);
+      const nm = block.match(/model:"([^"]*)"/);
+      const name = block.match(/name:"([^"]*)"/)?.[1];
+      const cost = block.match(/cost:([\d.]+)/)?.[1];
+      const qc = block.match(/quotaCost:([\d.]+)/)?.[1];
+      const mul = block.match(/multiplier:([\d.]+)/)?.[1];
+      const est = block.match(/estimated:(!?\w+)/)?.[1];
+      const contrib = block.match(/contributionPercent:([\d.]+)/)?.[1];
+      if (nm && name != null && cost != null) {
+        rows.push({
+          model: nm[1],
+          name,
+          cost: Number(cost),
+          quotaCost: qc ? Number(qc) : 0,
+          multiplier: mul ? Number(mul) : 1,
+          estimated: est === "!0" || est === "true",
+          contributionPercent: contrib ? Number(contrib) : 0
+        });
+      }
+      pos = e + 1;
+    }
+    if (!usageM || !limitM || !pctM || rows.length === 0) return null;
+    return {
+      usage: Number(usageM[1]),
+      limit: Number(limitM[1]),
+      usagePercent: Number(pctM[1]),
+      rows
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 function formatReset(sec) {
   if (sec <= 0) return t("resetDone");
   const d = Math.floor(sec / 86400);
@@ -774,16 +869,6 @@ function visualWidth(s) {
     w += code >= 4352 && code <= 4447 || code >= 11904 && code <= 42191 || code >= 44032 && code <= 55203 || code >= 63744 && code <= 64255 || code >= 65281 && code <= 65376 || code >= 65504 && code <= 65510 ? 2 : 1;
   }
   return w;
-}
-try {
-  ;
-  process.on("unhandledRejection", (e) => {
-    console.error("[opencode-go-usage-tui] unhandledRejection:", e);
-  });
-  process.on("uncaughtException", (e) => {
-    console.error("[opencode-go-usage-tui] uncaughtException:", e);
-  });
-} catch {
 }
 var SIDEBAR_MIN_COLS = 90;
 var [termCols, setTermCols] = createSignal(typeof process !== "undefined" && process.stdout?.columns || 100);
@@ -820,6 +905,8 @@ function GoUsagePanel(props) {
   const [lastUpdated, setLastUpdated] = createSignal("");
   const [panelWidth, setPanelWidth] = createSignal(24);
   const [cfg, setCfg] = createSignal(loadConfig());
+  const [detailRanges, setDetailRanges] = createSignal(/* @__PURE__ */ new Set());
+  const [modelUsage, setModelUsage] = createSignal({});
   createEffect(() => {
     void configTick();
     setCfg(loadConfig());
@@ -872,6 +959,7 @@ function GoUsagePanel(props) {
       setUsage(u);
       setLastUpdated((/* @__PURE__ */ new Date()).toLocaleTimeString());
       setError("");
+      detailRanges().forEach((r) => refreshModelUsage(r));
     } catch {
       setError(t("queryFailed"));
     } finally {
@@ -885,6 +973,7 @@ function GoUsagePanel(props) {
   onMount(() => {
     refresh();
     const timer = setInterval(refresh, loadConfig().refreshIntervalMs);
+    timer.unref?.();
     createEffect(() => {
       void configTick();
       refresh();
@@ -920,40 +1009,172 @@ function GoUsagePanel(props) {
     if (percent >= 50) return c.warning;
     return c.success;
   };
+  const fmtUsd = (v, d = 2) => `$${(v / 1e8).toFixed(d)}`;
+  const fmtPct = (v) => `${Math.round(v * 10) / 10}%`;
+  const padEnd = (s, w) => {
+    const cur = visualWidth(s);
+    return cur >= w ? s : s + " ".repeat(w - cur);
+  };
+  const padStart = (s, w) => {
+    const cur = visualWidth(s);
+    return cur >= w ? s : " ".repeat(w - cur) + s;
+  };
+  const abbrevName = (name, maxLen) => {
+    if (visualWidth(name) <= maxLen) return name;
+    let out = "";
+    let w = 0;
+    for (const c of name) {
+      const cw = visualWidth(c);
+      if (w + cw > maxLen - 1) break;
+      out += c;
+      w += cw;
+    }
+    return out + "\u2026";
+  };
+  async function refreshModelUsage(range) {
+    const cfg2 = loadConfig();
+    if (!cfg2.workspaceId || !cfg2.authCookie) return;
+    const data = await fetchUsageBreakdown(cfg2.workspaceId, cfg2.authCookie, range);
+    setModelUsage((prev) => ({
+      ...prev,
+      [range]: data
+    }));
+  }
+  function toggleDetail(range) {
+    setDetailRanges((prev) => {
+      const next = new Set(prev);
+      if (next.has(range)) next.delete(range);
+      else next.add(range);
+      return next;
+    });
+    if (modelUsage()[range] === void 0 || modelUsage()[range] === null) refreshModelUsage(range);
+  }
+  const renderModelUsageTable = (range) => {
+    const st = modelUsage()[range];
+    if (st === void 0) return [(() => {
+      var _el$ = _$createElement("text");
+      _$setProp(_el$, "selectable", false);
+      _$insert(_el$, () => t("loading"));
+      _$effect((_$p) => _$setProp(_el$, "fg", colors().muted, _$p));
+      return _el$;
+    })()];
+    if (st === null) return [(() => {
+      var _el$2 = _$createElement("text");
+      _$setProp(_el$2, "selectable", false);
+      _$insert(_el$2, () => t("queryFailed"));
+      _$effect((_$p) => _$setProp(_el$2, "fg", colors().muted, _$p));
+      return _el$2;
+    })()];
+    try {
+      const avail = Math.max(12, panelWidth() - 4);
+      const pctW = Math.max(visualWidth(t("usageColPct")), ...st.rows.map((r) => visualWidth(fmtPct(r.contributionPercent))));
+      const nameW = Math.max(4, avail - pctW - 1);
+      const labelW = Math.max(visualWidth(t("usageColCost")), visualWidth(t("usageColQuota")));
+      const lines = [(() => {
+        var _el$3 = _$createElement("text");
+        _$setProp(_el$3, "selectable", false);
+        _$insert(_el$3, () => padEnd(t("usageColModel"), nameW) + " " + padStart(t("usageColPct"), pctW));
+        _$effect((_$p) => _$setProp(_el$3, "fg", colors().muted, _$p));
+        return _el$3;
+      })()];
+      for (const r of st.rows) {
+        const pct = fmtPct(r.contributionPercent);
+        const cost = fmtUsd(r.cost, 4);
+        const quota = fmtUsd(r.multiplier > 0 ? st.limit / r.multiplier : 0);
+        lines.push((() => {
+          var _el$4 = _$createElement("text");
+          _$setProp(_el$4, "selectable", false);
+          _$insert(_el$4, () => padEnd(abbrevName(r.name, nameW), nameW) + " " + padStart(pct, pctW));
+          _$effect((_$p) => _$setProp(_el$4, "fg", colors().text, _$p));
+          return _el$4;
+        })(), (() => {
+          var _el$5 = _$createElement("text");
+          _$setProp(_el$5, "selectable", false);
+          _$insert(_el$5, () => "  " + padEnd(t("usageColCost"), labelW) + "  " + cost);
+          _$effect((_$p) => _$setProp(_el$5, "fg", colors().muted, _$p));
+          return _el$5;
+        })(), (() => {
+          var _el$6 = _$createElement("text");
+          _$setProp(_el$6, "selectable", false);
+          _$insert(_el$6, () => "  " + padEnd(t("usageColQuota"), labelW) + "  " + quota);
+          _$effect((_$p) => _$setProp(_el$6, "fg", colors().muted, _$p));
+          return _el$6;
+        })());
+      }
+      return lines;
+    } catch (e) {
+      return [(() => {
+        var _el$7 = _$createElement("text");
+        _$setProp(_el$7, "selectable", false);
+        _$insert(_el$7, () => `${t("queryFailed")} ${e}`);
+        _$effect((_$p) => _$setProp(_el$7, "fg", colors().error, _$p));
+        return _el$7;
+      })()];
+    }
+  };
+  const renderUsageBlock = (range, label, u) => {
+    const isOpen = detailRanges().has(range);
+    return [renderRow(label, u), (() => {
+      var _el$8 = _$createElement("text"), _el$9 = _$createElement("span"), _el$0 = _$createElement("span");
+      _$insertNode(_el$8, _el$9);
+      _$insertNode(_el$8, _el$0);
+      _$setProp(_el$8, "selectable", false);
+      _$setProp(_el$8, "onMouseUp", (e) => {
+        e.preventDefault();
+        toggleDetail(range);
+      });
+      _$insert(_el$9, () => isOpen ? t("hideDetails") : t("showDetails"));
+      _$insertNode(_el$0, _$createTextNode(` `));
+      _$effect((_p$) => {
+        var _v$ = {
+          fg: colors().muted
+        }, _v$2 = {
+          fg: colors().muted
+        };
+        _v$ !== _p$.e && (_p$.e = _$setProp(_el$9, "style", _v$, _p$.e));
+        _v$2 !== _p$.t && (_p$.t = _$setProp(_el$0, "style", _v$2, _p$.t));
+        return _p$;
+      }, {
+        e: void 0,
+        t: void 0
+      });
+      return _el$8;
+    })(), ...isOpen ? renderModelUsageTable(range) : []];
+  };
   const renderRow = (label, u) => {
     const labelW = visualWidth(label);
     const pad = Math.max(0, 9 - labelW);
     return (() => {
-      var _el$ = _$createElement("text"), _el$2 = _$createElement("span"), _el$3 = _$createElement("span"), _el$4 = _$createElement("span"), _el$5 = _$createElement("span"), _el$7 = _$createElement("span"), _el$8 = _$createTextNode(`%`), _el$9 = _$createElement("span"), _el$0 = _$createTextNode(` `);
-      _$insertNode(_el$, _el$2);
-      _$insertNode(_el$, _el$3);
-      _$insertNode(_el$, _el$4);
-      _$insertNode(_el$, _el$5);
-      _$insertNode(_el$, _el$7);
-      _$insertNode(_el$, _el$9);
-      _$setProp(_el$, "selectable", false);
-      _$insert(_el$2, label);
-      _$insert(_el$3, () => " ".repeat(pad + 1));
-      _$insert(_el$4, () => progressBar(u.usagePercent, barW()));
-      _$insertNode(_el$5, _$createTextNode(` `));
-      _$insertNode(_el$7, _el$8);
-      _$insert(_el$7, () => u.usagePercent, _el$8);
-      _$insertNode(_el$9, _el$0);
-      _$insert(_el$9, () => formatReset(u.resetInSec), null);
+      var _el$10 = _$createElement("text"), _el$11 = _$createElement("span"), _el$12 = _$createElement("span"), _el$13 = _$createElement("span"), _el$14 = _$createElement("span"), _el$16 = _$createElement("span"), _el$17 = _$createTextNode(`%`), _el$18 = _$createElement("span"), _el$19 = _$createTextNode(` `);
+      _$insertNode(_el$10, _el$11);
+      _$insertNode(_el$10, _el$12);
+      _$insertNode(_el$10, _el$13);
+      _$insertNode(_el$10, _el$14);
+      _$insertNode(_el$10, _el$16);
+      _$insertNode(_el$10, _el$18);
+      _$setProp(_el$10, "selectable", false);
+      _$insert(_el$11, label);
+      _$insert(_el$12, () => " ".repeat(pad + 1));
+      _$insert(_el$13, () => progressBar(u.usagePercent, barW()));
+      _$insertNode(_el$14, _$createTextNode(` `));
+      _$insertNode(_el$16, _el$17);
+      _$insert(_el$16, () => u.usagePercent, _el$17);
+      _$insertNode(_el$18, _el$19);
+      _$insert(_el$18, () => formatReset(u.resetInSec), null);
       _$effect((_p$) => {
-        var _v$ = {
+        var _v$3 = {
           fg: colors().text
-        }, _v$2 = {
-          fg: colorFor(u.usagePercent)
-        }, _v$3 = {
-          fg: colorFor(u.usagePercent)
         }, _v$4 = {
+          fg: colorFor(u.usagePercent)
+        }, _v$5 = {
+          fg: colorFor(u.usagePercent)
+        }, _v$6 = {
           fg: colors().muted
         };
-        _v$ !== _p$.e && (_p$.e = _$setProp(_el$2, "style", _v$, _p$.e));
-        _v$2 !== _p$.t && (_p$.t = _$setProp(_el$4, "style", _v$2, _p$.t));
-        _v$3 !== _p$.a && (_p$.a = _$setProp(_el$7, "style", _v$3, _p$.a));
-        _v$4 !== _p$.o && (_p$.o = _$setProp(_el$9, "style", _v$4, _p$.o));
+        _v$3 !== _p$.e && (_p$.e = _$setProp(_el$11, "style", _v$3, _p$.e));
+        _v$4 !== _p$.t && (_p$.t = _$setProp(_el$13, "style", _v$4, _p$.t));
+        _v$5 !== _p$.a && (_p$.a = _$setProp(_el$16, "style", _v$5, _p$.a));
+        _v$6 !== _p$.o && (_p$.o = _$setProp(_el$18, "style", _v$6, _p$.o));
         return _p$;
       }, {
         e: void 0,
@@ -961,7 +1182,7 @@ function GoUsagePanel(props) {
         a: void 0,
         o: void 0
       });
-      return _el$;
+      return _el$10;
     })();
   };
   const sep = () => "\u2500".repeat(Math.max(1, panelWidth() - 4));
@@ -970,16 +1191,16 @@ function GoUsagePanel(props) {
       return termCols() >= SIDEBAR_MIN_COLS;
     },
     get children() {
-      var _el$1 = _$createElement("box"), _el$10 = _$createElement("text"), _el$11 = _$createElement("span"), _el$12 = _$createElement("span"), _el$13 = _$createElement("b"), _el$14 = _$createElement("span"), _el$15 = _$createTextNode(` v`);
-      _$insertNode(_el$1, _el$10);
+      var _el$20 = _$createElement("box"), _el$21 = _$createElement("text"), _el$22 = _$createElement("span"), _el$23 = _$createElement("span"), _el$24 = _$createElement("b"), _el$25 = _$createElement("span"), _el$26 = _$createTextNode(` v`);
+      _$insertNode(_el$20, _el$21);
       var _ref$ = boxEl;
-      typeof _ref$ === "function" ? _$use(_ref$, _el$1) : boxEl = _el$1;
-      _$setProp(_el$1, "border", true);
-      _$setProp(_el$1, "paddingLeft", 1);
-      _$setProp(_el$1, "paddingRight", 1);
-      _$setProp(_el$1, "flexDirection", "column");
-      _$setProp(_el$1, "gap", 0);
-      _$setProp(_el$1, "onSizeChange", () => {
+      typeof _ref$ === "function" ? _$use(_ref$, _el$20) : boxEl = _el$20;
+      _$setProp(_el$20, "border", true);
+      _$setProp(_el$20, "paddingLeft", 1);
+      _$setProp(_el$20, "paddingRight", 1);
+      _$setProp(_el$20, "flexDirection", "column");
+      _$setProp(_el$20, "gap", 0);
+      _$setProp(_el$20, "onSizeChange", () => {
         if (resizeTimeout) clearTimeout(resizeTimeout);
         resizeTimeout = setTimeout(() => {
           if (!boxEl) return;
@@ -987,64 +1208,64 @@ function GoUsagePanel(props) {
           if (w !== panelWidth()) setPanelWidth(w);
         }, 100);
       });
-      _$insertNode(_el$10, _el$11);
-      _$insertNode(_el$10, _el$12);
-      _$insertNode(_el$10, _el$14);
-      _$setProp(_el$10, "selectable", false);
-      _$setProp(_el$10, "onMouseUp", (e) => {
+      _$insertNode(_el$21, _el$22);
+      _$insertNode(_el$21, _el$23);
+      _$insertNode(_el$21, _el$25);
+      _$setProp(_el$21, "selectable", false);
+      _$setProp(_el$21, "onMouseUp", (e) => {
         e.preventDefault();
         setOpen((o) => !o);
       });
-      _$insert(_el$11, () => open() ? "\u25BC " : "\u25B6 ");
-      _$insertNode(_el$12, _el$13);
-      _$insert(_el$13, () => t("panelTitle"));
-      _$insertNode(_el$14, _el$15);
-      _$insert(_el$14, VERSION, null);
-      _$insert(_el$10, _$createComponent(Show, {
+      _$insert(_el$22, () => open() ? "\u25BC " : "\u25B6 ");
+      _$insertNode(_el$23, _el$24);
+      _$insert(_el$24, () => t("panelTitle"));
+      _$insertNode(_el$25, _el$26);
+      _$insert(_el$25, VERSION, null);
+      _$insert(_el$21, _$createComponent(Show, {
         get when() {
           return _$memo(() => !!!open())() && usage();
         },
         get children() {
-          var _el$16 = _$createElement("span"), _el$17 = _$createTextNode(`  `), _el$18 = _$createTextNode(` `), _el$19 = _$createTextNode(`%`);
-          _$insertNode(_el$16, _el$17);
-          _$insertNode(_el$16, _el$18);
-          _$insertNode(_el$16, _el$19);
-          _$insert(_el$16, () => t("weeklyShort"), _el$18);
-          _$insert(_el$16, () => usage().weeklyUsage.usagePercent, _el$19);
-          _$effect((_$p) => _$setProp(_el$16, "style", {
+          var _el$27 = _$createElement("span"), _el$28 = _$createTextNode(`  `), _el$29 = _$createTextNode(` `), _el$30 = _$createTextNode(`%`);
+          _$insertNode(_el$27, _el$28);
+          _$insertNode(_el$27, _el$29);
+          _$insertNode(_el$27, _el$30);
+          _$insert(_el$27, () => t("weeklyShort"), _el$29);
+          _$insert(_el$27, () => usage().weeklyUsage.usagePercent, _el$30);
+          _$effect((_$p) => _$setProp(_el$27, "style", {
             fg: colorFor(usage().weeklyUsage.usagePercent)
           }, _$p));
-          return _el$16;
+          return _el$27;
         }
       }), null);
-      _$insert(_el$1, _$createComponent(Show, {
+      _$insert(_el$20, _$createComponent(Show, {
         get when() {
           return open();
         },
         get children() {
           return [(() => {
-            var _el$20 = _$createElement("text");
-            _$setProp(_el$20, "selectable", false);
-            _$insert(_el$20, sep);
-            _$effect((_$p) => _$setProp(_el$20, "fg", colors().muted, _$p));
-            return _el$20;
+            var _el$31 = _$createElement("text");
+            _$setProp(_el$31, "selectable", false);
+            _$insert(_el$31, sep);
+            _$effect((_$p) => _$setProp(_el$31, "fg", colors().muted, _$p));
+            return _el$31;
           })(), _$createComponent(Show, {
             get when() {
               return !configured();
             },
             get children() {
               return [(() => {
-                var _el$21 = _$createElement("text");
-                _$setProp(_el$21, "selectable", false);
-                _$insert(_el$21, () => t("notConfigured"));
-                _$effect((_$p) => _$setProp(_el$21, "fg", colors().warning, _$p));
-                return _el$21;
+                var _el$32 = _$createElement("text");
+                _$setProp(_el$32, "selectable", false);
+                _$insert(_el$32, () => t("notConfigured"));
+                _$effect((_$p) => _$setProp(_el$32, "fg", colors().warning, _$p));
+                return _el$32;
               })(), (() => {
-                var _el$22 = _$createElement("text");
-                _$setProp(_el$22, "selectable", false);
-                _$insert(_el$22, () => t("notConfiguredHint"));
-                _$effect((_$p) => _$setProp(_el$22, "fg", colors().muted, _$p));
-                return _el$22;
+                var _el$33 = _$createElement("text");
+                _$setProp(_el$33, "selectable", false);
+                _$insert(_el$33, () => t("notConfiguredHint"));
+                _$effect((_$p) => _$setProp(_el$33, "fg", colors().muted, _$p));
+                return _el$33;
               })()];
             }
           }), _$createComponent(Show, {
@@ -1062,71 +1283,71 @@ function GoUsagePanel(props) {
                       return configured();
                     },
                     get children() {
-                      var _el$29 = _$createElement("text");
-                      _$setProp(_el$29, "selectable", false);
-                      _$insert(_el$29, () => t("loading"));
-                      _$effect((_$p) => _$setProp(_el$29, "fg", colors().muted, _$p));
-                      return _el$29;
+                      var _el$40 = _$createElement("text");
+                      _$setProp(_el$40, "selectable", false);
+                      _$insert(_el$40, () => t("loading"));
+                      _$effect((_$p) => _$setProp(_el$40, "fg", colors().muted, _$p));
+                      return _el$40;
                     }
                   });
                 },
                 get children() {
-                  return [_$memo(() => renderRow(t("rowRolling"), usage().rollingUsage)), _$memo(() => renderRow(t("rowWeekly"), usage().weeklyUsage)), _$memo(() => renderRow(t("rowMonthly"), usage().monthlyUsage)), (() => {
-                    var _el$25 = _$createElement("text"), _el$26 = _$createElement("span"), _el$27 = _$createTextNode(` `), _el$28 = _$createElement("span");
-                    _$insertNode(_el$25, _el$26);
-                    _$insertNode(_el$25, _el$28);
-                    _$setProp(_el$25, "selectable", false);
-                    _$insertNode(_el$26, _el$27);
-                    _$insert(_el$26, () => t("updatedAt"), _el$27);
-                    _$insert(_el$28, lastUpdated);
+                  return [_$memo(() => renderUsageBlock("rolling", t("rowRolling"), usage().rollingUsage)), _$memo(() => renderUsageBlock("weekly", t("rowWeekly"), usage().weeklyUsage)), _$memo(() => renderUsageBlock("monthly", t("rowMonthly"), usage().monthlyUsage)), (() => {
+                    var _el$36 = _$createElement("text"), _el$37 = _$createElement("span"), _el$38 = _$createTextNode(` `), _el$39 = _$createElement("span");
+                    _$insertNode(_el$36, _el$37);
+                    _$insertNode(_el$36, _el$39);
+                    _$setProp(_el$36, "selectable", false);
+                    _$insertNode(_el$37, _el$38);
+                    _$insert(_el$37, () => t("updatedAt"), _el$38);
+                    _$insert(_el$39, lastUpdated);
                     _$effect((_p$) => {
-                      var _v$9 = {
+                      var _v$1 = {
                         fg: colors().muted
-                      }, _v$0 = {
+                      }, _v$10 = {
                         fg: colors().muted
                       };
-                      _v$9 !== _p$.e && (_p$.e = _$setProp(_el$26, "style", _v$9, _p$.e));
-                      _v$0 !== _p$.t && (_p$.t = _$setProp(_el$28, "style", _v$0, _p$.t));
+                      _v$1 !== _p$.e && (_p$.e = _$setProp(_el$37, "style", _v$1, _p$.e));
+                      _v$10 !== _p$.t && (_p$.t = _$setProp(_el$39, "style", _v$10, _p$.t));
                       return _p$;
                     }, {
                       e: void 0,
                       t: void 0
                     });
-                    return _el$25;
+                    return _el$36;
                   })()];
                 }
               });
             },
             get children() {
               return [(() => {
-                var _el$23 = _$createElement("text");
-                _$setProp(_el$23, "selectable", false);
-                _$insert(_el$23, error);
-                _$effect((_$p) => _$setProp(_el$23, "fg", colors().error, _$p));
-                return _el$23;
+                var _el$34 = _$createElement("text");
+                _$setProp(_el$34, "selectable", false);
+                _$insert(_el$34, error);
+                _$effect((_$p) => _$setProp(_el$34, "fg", colors().error, _$p));
+                return _el$34;
               })(), (() => {
-                var _el$24 = _$createElement("text");
-                _$setProp(_el$24, "selectable", false);
-                _$insert(_el$24, () => t("reconfigureHint"));
-                _$effect((_$p) => _$setProp(_el$24, "fg", colors().muted, _$p));
-                return _el$24;
+                var _el$35 = _$createElement("text");
+                _$setProp(_el$35, "selectable", false);
+                _$insert(_el$35, () => t("reconfigureHint"));
+                _$effect((_$p) => _$setProp(_el$35, "fg", colors().muted, _$p));
+                return _el$35;
               })()];
             }
           })];
         }
       }), null);
       _$effect((_p$) => {
-        var _v$5 = colors().border, _v$6 = {
+        var _v$7 = colors().border, _v$8 = {
           fg: colors().muted
-        }, _v$7 = {
+        }, _v$9 = {
           fg: colors().primary
-        }, _v$8 = {
+        }, _v$0 = {
           fg: colors().muted
         };
-        _v$5 !== _p$.e && (_p$.e = _$setProp(_el$1, "borderColor", _v$5, _p$.e));
-        _v$6 !== _p$.t && (_p$.t = _$setProp(_el$11, "style", _v$6, _p$.t));
-        _v$7 !== _p$.a && (_p$.a = _$setProp(_el$12, "style", _v$7, _p$.a));
-        _v$8 !== _p$.o && (_p$.o = _$setProp(_el$14, "style", _v$8, _p$.o));
+        _v$7 !== _p$.e && (_p$.e = _$setProp(_el$20, "borderColor", _v$7, _p$.e));
+        _v$8 !== _p$.t && (_p$.t = _$setProp(_el$22, "style", _v$8, _p$.t));
+        _v$9 !== _p$.a && (_p$.a = _$setProp(_el$23, "style", _v$9, _p$.a));
+        _v$0 !== _p$.o && (_p$.o = _$setProp(_el$25, "style", _v$0, _p$.o));
         return _p$;
       }, {
         e: void 0,
@@ -1134,7 +1355,7 @@ function GoUsagePanel(props) {
         a: void 0,
         o: void 0
       });
-      return _el$1;
+      return _el$20;
     }
   });
 }
@@ -1202,6 +1423,7 @@ function PricePanel(props) {
         }
         refreshPricing();
         pricingPollTimer = setInterval(() => refreshPricing(), loadConfig().pricingIntervalMs);
+        pricingPollTimer.unref?.();
       }, 2e3);
     }
     onCleanup(() => {
@@ -1299,15 +1521,15 @@ function PricePanel(props) {
     const fg = cats?.has("added") ? colors().success : cats?.has("pricing") ? colors().primary : cats?.has("limits") ? colors().warning : colors().text;
     const ind = expanded ? " \u25BE" : " \u25B8";
     const row = (() => {
-      var _el$30 = _$createElement("text");
-      _$setProp(_el$30, "fg", fg);
-      _$setProp(_el$30, "selectable", false);
-      _$setProp(_el$30, "onMouseUp", (e) => {
+      var _el$41 = _$createElement("text");
+      _$setProp(_el$41, "fg", fg);
+      _$setProp(_el$41, "selectable", false);
+      _$setProp(_el$41, "onMouseUp", (e) => {
         e.preventDefault();
         setExpandedId(expanded ? null : m.id);
       });
-      _$insert(_el$30, () => justify(name, req + ind));
-      return _el$30;
+      _$insert(_el$41, () => justify(name, req + ind));
+      return _el$41;
     })();
     if (!expanded) return row;
     return [row, _$memo(() => renderPriceDetail(m))];
@@ -1328,22 +1550,22 @@ function PricePanel(props) {
       tiers.forEach((v, ti) => {
         const isLastTier = ti === tiers.length - 1;
         lines.push((() => {
-          var _el$31 = _$createElement("text");
-          _$setProp(_el$31, "selectable", false);
-          _$insert(_el$31, () => `  \u251C ${t("priceTier")}: ${v.label}`);
-          _$effect((_$p) => _$setProp(_el$31, "fg", colors().muted, _$p));
-          return _el$31;
+          var _el$42 = _$createElement("text");
+          _$setProp(_el$42, "selectable", false);
+          _$insert(_el$42, () => `  \u251C ${t("priceTier")}: ${v.label}`);
+          _$effect((_$p) => _$setProp(_el$42, "fg", colors().muted, _$p));
+          return _el$42;
         })());
         const inner = isLastTier ? " " : "\u2502";
         const prevV = prevVariants?.find((p) => p.label === v.label) ?? prevVariants?.[ti];
         const fields = [[t("priceInput"), fmt(v.pricing.input, prevV?.pricing.input)], [t("priceOutput"), fmt(v.pricing.output, prevV?.pricing.output)], [t("priceCacheRead"), fmt(v.pricing.cachedRead, prevV?.pricing.cachedRead)], [t("priceCacheWrite"), fmt(v.pricing.cachedWrite, prevV?.pricing.cachedWrite)]];
         for (const [fl, fv] of fields) {
           lines.push((() => {
-            var _el$32 = _$createElement("text");
-            _$setProp(_el$32, "selectable", false);
-            _$insert(_el$32, () => pad13(`  ${inner} ${fl}:`) + fv);
-            _$effect((_$p) => _$setProp(_el$32, "fg", colors().muted, _$p));
-            return _el$32;
+            var _el$43 = _$createElement("text");
+            _$setProp(_el$43, "selectable", false);
+            _$insert(_el$43, () => pad13(`  ${inner} ${fl}:`) + fv);
+            _$effect((_$p) => _$setProp(_el$43, "fg", colors().muted, _$p));
+            return _el$43;
           })());
         }
       });
@@ -1352,11 +1574,11 @@ function PricePanel(props) {
       const fields = [[t("priceInput"), fmt(v.pricing.input, prev?.pricing.input)], [t("priceOutput"), fmt(v.pricing.output, prev?.pricing.output)], [t("priceCacheRead"), fmt(v.pricing.cachedRead, prev?.pricing.cachedRead)], [t("priceCacheWrite"), fmt(v.pricing.cachedWrite, prev?.pricing.cachedWrite)]];
       for (const [fl, fv] of fields) {
         lines.push((() => {
-          var _el$33 = _$createElement("text");
-          _$setProp(_el$33, "selectable", false);
-          _$insert(_el$33, () => pad13(`  \u251C ${fl}:`) + fv);
-          _$effect((_$p) => _$setProp(_el$33, "fg", colors().muted, _$p));
-          return _el$33;
+          var _el$44 = _$createElement("text");
+          _$setProp(_el$44, "selectable", false);
+          _$insert(_el$44, () => pad13(`  \u251C ${fl}:`) + fv);
+          _$effect((_$p) => _$setProp(_el$44, "fg", colors().muted, _$p));
+          return _el$44;
         })());
       }
     }
@@ -1364,22 +1586,22 @@ function PricePanel(props) {
     const limitFields = [[t("priceReq5h"), fmtFull(m.limits.fiveHour)], [t("priceReqWeek"), fmtFull(m.limits.weekly)], [t("priceReqMonth"), fmtFull(m.limits.monthly)]];
     for (const [fl, fv] of limitFields) {
       lines.push((() => {
-        var _el$34 = _$createElement("text");
-        _$setProp(_el$34, "selectable", false);
-        _$insert(_el$34, () => pad13(`  \u251C ${fl}:`) + fv);
-        _$effect((_$p) => _$setProp(_el$34, "fg", colors().muted, _$p));
-        return _el$34;
+        var _el$45 = _$createElement("text");
+        _$setProp(_el$45, "selectable", false);
+        _$insert(_el$45, () => pad13(`  \u251C ${fl}:`) + fv);
+        _$effect((_$p) => _$setProp(_el$45, "fg", colors().muted, _$p));
+        return _el$45;
       })());
     }
     const meta = [[t("priceSdk"), m.sdk || "-"], [t("priceRetention"), m.retention || "-"], [t("priceTraining"), m.training || "-"]];
     meta.forEach(([ml, mv], i) => {
       const conn = i < meta.length - 1 ? "\u251C" : "\u2514";
       lines.push((() => {
-        var _el$35 = _$createElement("text");
-        _$setProp(_el$35, "selectable", false);
-        _$insert(_el$35, () => pad13(`  ${conn} ${ml}:`) + mv);
-        _$effect((_$p) => _$setProp(_el$35, "fg", colors().muted, _$p));
-        return _el$35;
+        var _el$46 = _$createElement("text");
+        _$setProp(_el$46, "selectable", false);
+        _$insert(_el$46, () => pad13(`  ${conn} ${ml}:`) + mv);
+        _$effect((_$p) => _$setProp(_el$46, "fg", colors().muted, _$p));
+        return _el$46;
       })());
     });
     return lines;
@@ -1409,16 +1631,16 @@ function PricePanel(props) {
       return termCols() >= SIDEBAR_MIN_COLS;
     },
     get children() {
-      var _el$36 = _$createElement("box"), _el$37 = _$createElement("text"), _el$38 = _$createElement("span"), _el$39 = _$createElement("span"), _el$40 = _$createElement("b"), _el$44 = _$createElement("span");
-      _$insertNode(_el$36, _el$37);
+      var _el$47 = _$createElement("box"), _el$48 = _$createElement("text"), _el$49 = _$createElement("span"), _el$50 = _$createElement("span"), _el$51 = _$createElement("b"), _el$55 = _$createElement("span");
+      _$insertNode(_el$47, _el$48);
       var _ref$2 = boxEl;
-      typeof _ref$2 === "function" ? _$use(_ref$2, _el$36) : boxEl = _el$36;
-      _$setProp(_el$36, "border", true);
-      _$setProp(_el$36, "paddingLeft", 1);
-      _$setProp(_el$36, "paddingRight", 1);
-      _$setProp(_el$36, "flexDirection", "column");
-      _$setProp(_el$36, "gap", 0);
-      _$setProp(_el$36, "onSizeChange", () => {
+      typeof _ref$2 === "function" ? _$use(_ref$2, _el$47) : boxEl = _el$47;
+      _$setProp(_el$47, "border", true);
+      _$setProp(_el$47, "paddingLeft", 1);
+      _$setProp(_el$47, "paddingRight", 1);
+      _$setProp(_el$47, "flexDirection", "column");
+      _$setProp(_el$47, "gap", 0);
+      _$setProp(_el$47, "onSizeChange", () => {
         if (resizeTimeout) clearTimeout(resizeTimeout);
         resizeTimeout = setTimeout(() => {
           if (!boxEl) return;
@@ -1429,47 +1651,47 @@ function PricePanel(props) {
           }
         }, 100);
       });
-      _$insertNode(_el$37, _el$38);
-      _$insertNode(_el$37, _el$39);
-      _$insertNode(_el$37, _el$44);
-      _$setProp(_el$37, "selectable", false);
-      _$setProp(_el$37, "onMouseUp", () => setOpen((o) => !o));
-      _$insert(_el$38, () => open() ? "\u25BC " : "\u25B6 ");
-      _$insertNode(_el$39, _el$40);
-      _$insert(_el$40, () => t("priceTitle"));
-      _$insert(_el$37, _$createComponent(Show, {
+      _$insertNode(_el$48, _el$49);
+      _$insertNode(_el$48, _el$50);
+      _$insertNode(_el$48, _el$55);
+      _$setProp(_el$48, "selectable", false);
+      _$setProp(_el$48, "onMouseUp", () => setOpen((o) => !o));
+      _$insert(_el$49, () => open() ? "\u25BC " : "\u25B6 ");
+      _$insertNode(_el$50, _el$51);
+      _$insert(_el$51, () => t("priceTitle"));
+      _$insert(_el$48, _$createComponent(Show, {
         get when() {
           return sharedPricing();
         },
         get children() {
-          var _el$41 = _$createElement("span"), _el$42 = _$createTextNode(` (`), _el$43 = _$createTextNode(`)`);
-          _$insertNode(_el$41, _el$42);
-          _$insertNode(_el$41, _el$43);
-          _$insert(_el$41, () => sharedPricing().models.length, _el$43);
-          _$effect((_$p) => _$setProp(_el$41, "style", {
+          var _el$52 = _$createElement("span"), _el$53 = _$createTextNode(` (`), _el$54 = _$createTextNode(`)`);
+          _$insertNode(_el$52, _el$53);
+          _$insertNode(_el$52, _el$54);
+          _$insert(_el$52, () => sharedPricing().models.length, _el$54);
+          _$effect((_$p) => _$setProp(_el$52, "style", {
             fg: colors().muted
           }, _$p));
-          return _el$41;
+          return _el$52;
         }
-      }), _el$44);
-      _$insert(_el$44, () => sep().slice(visualWidth((open() ? "\u25BC " : "\u25B6 ") + t("priceTitle") + (sharedPricing() ? ` (${sharedPricing().models.length})` : ""))));
-      _$insert(_el$36, _$createComponent(Show, {
+      }), _el$55);
+      _$insert(_el$55, () => sep().slice(visualWidth((open() ? "\u25BC " : "\u25B6 ") + t("priceTitle") + (sharedPricing() ? ` (${sharedPricing().models.length})` : ""))));
+      _$insert(_el$47, _$createComponent(Show, {
         get when() {
           return open();
         },
         get children() {
           return [(() => {
-            var _el$45 = _$createElement("text");
-            _$setProp(_el$45, "selectable", false);
-            _$insert(_el$45, () => justify(t("priceModelCol"), t("priceReqs")));
-            _$effect((_$p) => _$setProp(_el$45, "fg", colors().muted, _$p));
-            return _el$45;
+            var _el$56 = _$createElement("text");
+            _$setProp(_el$56, "selectable", false);
+            _$insert(_el$56, () => justify(t("priceModelCol"), t("priceReqs")));
+            _$effect((_$p) => _$setProp(_el$56, "fg", colors().muted, _$p));
+            return _el$56;
           })(), (() => {
-            var _el$46 = _$createElement("text");
-            _$setProp(_el$46, "selectable", false);
-            _$insert(_el$46, sep);
-            _$effect((_$p) => _$setProp(_el$46, "fg", colors().muted, _$p));
-            return _el$46;
+            var _el$57 = _$createElement("text");
+            _$setProp(_el$57, "selectable", false);
+            _$insert(_el$57, sep);
+            _$effect((_$p) => _$setProp(_el$57, "fg", colors().muted, _$p));
+            return _el$57;
           })(), _$createComponent(Show, {
             get when() {
               return priceLoading() || !sharedPricing();
@@ -1481,48 +1703,48 @@ function PricePanel(props) {
                 },
                 get fallback() {
                   return (() => {
-                    var _el$53 = _$createElement("text");
-                    _$setProp(_el$53, "selectable", false);
-                    _$insert(_el$53, () => t("priceLoading"));
-                    _$effect((_$p) => _$setProp(_el$53, "fg", colors().muted, _$p));
-                    return _el$53;
+                    var _el$64 = _$createElement("text");
+                    _$setProp(_el$64, "selectable", false);
+                    _$insert(_el$64, () => t("priceLoading"));
+                    _$effect((_$p) => _$setProp(_el$64, "fg", colors().muted, _$p));
+                    return _el$64;
                   })();
                 },
                 get children() {
                   return [_$memo(() => _$memo(() => !!listReady())() ? sharedPricing().models.filter((m) => {
                     return cfg().focusModels.length === 0 || cfg().focusModels.includes(m.id);
                   }).map((m) => renderLimitRow(m)) : null), (() => {
-                    var _el$48 = _$createElement("text");
-                    _$setProp(_el$48, "selectable", false);
-                    _$insert(_el$48, () => justify(t("priceUpdated"), new Date(sharedPricing().fetchTime).toLocaleTimeString()));
-                    _$effect((_$p) => _$setProp(_el$48, "fg", colors().muted, _$p));
-                    return _el$48;
+                    var _el$59 = _$createElement("text");
+                    _$setProp(_el$59, "selectable", false);
+                    _$insert(_el$59, () => justify(t("priceUpdated"), new Date(sharedPricing().fetchTime).toLocaleTimeString()));
+                    _$effect((_$p) => _$setProp(_el$59, "fg", colors().muted, _$p));
+                    return _el$59;
                   })(), _$createComponent(Show, {
                     get when() {
                       return _$memo(() => !!pricingStore())() && pricingStore().history.length > 0;
                     },
                     get children() {
-                      var _el$49 = _$createElement("text");
-                      _$setProp(_el$49, "selectable", false);
-                      _$insert(_el$49, () => t("priceChangesSummary", {
+                      var _el$60 = _$createElement("text");
+                      _$setProp(_el$60, "selectable", false);
+                      _$insert(_el$60, () => t("priceChangesSummary", {
                         t: pricingStore().history[0].summary.total,
                         a: pricingStore().history[0].summary.added,
                         r: pricingStore().history[0].summary.removed,
                         l: pricingStore().history[0].summary.limitChanges
                       }));
-                      _$effect((_$p) => _$setProp(_el$49, "fg", colors().warning, _$p));
-                      return _el$49;
+                      _$effect((_$p) => _$setProp(_el$60, "fg", colors().warning, _$p));
+                      return _el$60;
                     }
                   }), _$createComponent(Show, {
                     get when() {
                       return changedModels().size > 0;
                     },
                     get children() {
-                      var _el$50 = _$createElement("text");
-                      _$insertNode(_el$50, _$createTextNode(`\u7EFF=\u65B0\u589E \u84DD=\u4EF7\u683C \u6A59=\u9650\u989D\xB7\u70B9\u51FB\u5C55\u5F00`));
-                      _$setProp(_el$50, "selectable", false);
-                      _$effect((_$p) => _$setProp(_el$50, "fg", colors().muted, _$p));
-                      return _el$50;
+                      var _el$61 = _$createElement("text");
+                      _$insertNode(_el$61, _$createTextNode(`\u7EFF=\u65B0\u589E \u84DD=\u4EF7\u683C \u6A59=\u9650\u989D\xB7\u70B9\u51FB\u5C55\u5F00`));
+                      _$setProp(_el$61, "selectable", false);
+                      _$effect((_$p) => _$setProp(_el$61, "fg", colors().muted, _$p));
+                      return _el$61;
                     }
                   }), _$createComponent(Show, {
                     get when() {
@@ -1530,20 +1752,20 @@ function PricePanel(props) {
                     },
                     get children() {
                       return [(() => {
-                        var _el$52 = _$createElement("text");
-                        _$setProp(_el$52, "selectable", false);
-                        _$insert(_el$52, () => `${t("changelogTitle")} (${new Date(pricingStore().history[0].fetchTime).toLocaleTimeString()})`);
-                        _$effect((_$p) => _$setProp(_el$52, "fg", colors().muted, _$p));
-                        return _el$52;
+                        var _el$63 = _$createElement("text");
+                        _$setProp(_el$63, "selectable", false);
+                        _$insert(_el$63, () => `${t("changelogTitle")} (${new Date(pricingStore().history[0].fetchTime).toLocaleTimeString()})`);
+                        _$effect((_$p) => _$setProp(_el$63, "fg", colors().muted, _$p));
+                        return _el$63;
                       })(), _$memo(() => pricingStore().history[0].changes.slice(0, 12).map((c) => {
                         const label = c.type === "added" ? t("typeAdded") : c.type === "removed" ? t("typeRemoved") : c.type === "pricing" ? t("typePricing") : t("typeLimits");
                         const fg = c.type === "added" ? colors().success : c.type === "removed" ? colors().error : c.type === "pricing" ? colors().primary : colors().warning;
                         return (() => {
-                          var _el$54 = _$createElement("text");
-                          _$setProp(_el$54, "fg", fg);
-                          _$setProp(_el$54, "selectable", false);
-                          _$insert(_el$54, () => `  ${label} ${abbreviateName(c.modelName, 20)}`);
-                          return _el$54;
+                          var _el$65 = _$createElement("text");
+                          _$setProp(_el$65, "fg", fg);
+                          _$setProp(_el$65, "selectable", false);
+                          _$insert(_el$65, () => `  ${label} ${abbreviateName(c.modelName, 20)}`);
+                          return _el$65;
                         })();
                       }))];
                     }
@@ -1552,27 +1774,27 @@ function PricePanel(props) {
               });
             },
             get children() {
-              var _el$47 = _$createElement("text");
-              _$setProp(_el$47, "selectable", false);
-              _$insert(_el$47, () => t("priceLoading"));
-              _$effect((_$p) => _$setProp(_el$47, "fg", colors().muted, _$p));
-              return _el$47;
+              var _el$58 = _$createElement("text");
+              _$setProp(_el$58, "selectable", false);
+              _$insert(_el$58, () => t("priceLoading"));
+              _$effect((_$p) => _$setProp(_el$58, "fg", colors().muted, _$p));
+              return _el$58;
             }
           })];
         }
       }), null);
       _$effect((_p$) => {
-        var _v$1 = colors().border, _v$10 = {
+        var _v$11 = colors().border, _v$12 = {
           fg: colors().muted
-        }, _v$11 = {
+        }, _v$13 = {
           fg: colors().primary
-        }, _v$12 = {
+        }, _v$14 = {
           fg: colors().muted
         };
-        _v$1 !== _p$.e && (_p$.e = _$setProp(_el$36, "borderColor", _v$1, _p$.e));
-        _v$10 !== _p$.t && (_p$.t = _$setProp(_el$38, "style", _v$10, _p$.t));
-        _v$11 !== _p$.a && (_p$.a = _$setProp(_el$39, "style", _v$11, _p$.a));
-        _v$12 !== _p$.o && (_p$.o = _$setProp(_el$44, "style", _v$12, _p$.o));
+        _v$11 !== _p$.e && (_p$.e = _$setProp(_el$47, "borderColor", _v$11, _p$.e));
+        _v$12 !== _p$.t && (_p$.t = _$setProp(_el$49, "style", _v$12, _p$.t));
+        _v$13 !== _p$.a && (_p$.a = _$setProp(_el$50, "style", _v$13, _p$.a));
+        _v$14 !== _p$.o && (_p$.o = _$setProp(_el$55, "style", _v$14, _p$.o));
         return _p$;
       }, {
         e: void 0,
@@ -1580,7 +1802,7 @@ function PricePanel(props) {
         a: void 0,
         o: void 0
       });
-      return _el$36;
+      return _el$47;
     }
   });
 }
@@ -1620,10 +1842,10 @@ function runConfigDialog(api, dialog) {
       return t("wsPromptTitle");
     },
     description: () => (() => {
-      var _el$55 = _$createElement("text");
-      _$setProp(_el$55, "selectable", false);
-      _$insert(_el$55, () => t("wsPromptDesc"));
-      return _el$55;
+      var _el$66 = _$createElement("text");
+      _$setProp(_el$66, "selectable", false);
+      _$insert(_el$66, () => t("wsPromptDesc"));
+      return _el$66;
     })(),
     get placeholder() {
       return t("wsPlaceholder");
@@ -1642,10 +1864,10 @@ function runConfigDialog(api, dialog) {
           return t("cookiePromptTitle");
         },
         description: () => (() => {
-          var _el$56 = _$createElement("text");
-          _$setProp(_el$56, "selectable", false);
-          _$insert(_el$56, () => t("cookiePromptDesc"));
-          return _el$56;
+          var _el$67 = _$createElement("text");
+          _$setProp(_el$67, "selectable", false);
+          _$insert(_el$67, () => t("cookiePromptDesc"));
+          return _el$67;
         })(),
         get placeholder() {
           return t("cookiePlaceholder");
@@ -1793,10 +2015,10 @@ function runSettingsDialog(api, dialog) {
               return t("settingsRefreshUsage");
             },
             description: () => (() => {
-              var _el$57 = _$createElement("text");
-              _$insertNode(_el$57, _$createTextNode(`\u8F93\u5165\u79D2\u6570\uFF08\u9ED8\u8BA4 60\uFF09`));
-              _$setProp(_el$57, "selectable", false);
-              return _el$57;
+              var _el$68 = _$createElement("text");
+              _$insertNode(_el$68, _$createTextNode(`\u8F93\u5165\u79D2\u6570\uFF08\u9ED8\u8BA4 60\uFF09`));
+              _$setProp(_el$68, "selectable", false);
+              return _el$68;
             })(),
             placeholder: "60",
             onConfirm: (val) => {
@@ -1823,10 +2045,10 @@ function runSettingsDialog(api, dialog) {
               return t("settingsRefreshPricing");
             },
             description: () => (() => {
-              var _el$59 = _$createElement("text");
-              _$insertNode(_el$59, _$createTextNode(`\u8F93\u5165\u79D2\u6570\uFF08\u9ED8\u8BA4 1800\uFF09`));
-              _$setProp(_el$59, "selectable", false);
-              return _el$59;
+              var _el$70 = _$createElement("text");
+              _$insertNode(_el$70, _$createTextNode(`\u8F93\u5165\u79D2\u6570\uFF08\u9ED8\u8BA4 1800\uFF09`));
+              _$setProp(_el$70, "selectable", false);
+              return _el$70;
             })(),
             placeholder: "1800",
             onConfirm: (val) => {
