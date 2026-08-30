@@ -2,7 +2,7 @@
 
 <div align="center">
 
-🌏 **Language / 语言:** [English](/README_EN.md) | [简体中文](/README.md)
+🌏 **Language / 语言:** [English](https://github.com/zy637675/opencode-go-usage-tui/blob/main/README_EN.md) | [简体中文](https://github.com/zy637675/opencode-go-usage-tui/blob/main/README.md)
 
 </div>
 
@@ -124,7 +124,7 @@ The cookie is valid for about 1 year; get a new one after it expires.
 - Click the panel title to collapse/expand
 - Each of 5h / Weekly / Monthly usage has a "Show details" toggle: lists per-model occupied %, usage ($) and quota ($); multiple ranges can stay expanded at once
 - Panels auto-hide when the terminal is too narrow (< 90 columns) and restore when widened
-- The panel title shows the current plugin version (e.g. `v1.3.6`)
+- The panel title shows the current plugin version (e.g. `v1.3.7`)
 
 ## Model request limits panel
 

@@ -2,7 +2,7 @@
 
 <div align="center">
 
-🌏 **语言 / Language:** [简体中文](/README.md) | [English](/README_EN.md)
+🌏 **语言 / Language:** [简体中文](https://github.com/zy637675/opencode-go-usage-tui/blob/main/README.md) | [English](https://github.com/zy637675/opencode-go-usage-tui/blob/main/README_EN.md)
 
 </div>
 
@@ -124,7 +124,7 @@ Cookie 有效期约 1 年，过期后重新获取。
 - 点击面板标题可折叠/展开
 - 5小时/每周/每月用量各自带「显示详情」：展开后按模型列出占用%、用量($)、配额($)，可同时展开多个区间
 - 终端窗口过窄（总列数 < 90）时自动隐藏侧栏面板，拉宽后恢复显示
-- 面板标题显示当前插件版本号（如 `v1.3.6`）
+- 面板标题显示当前插件版本号（如 `v1.3.7`）
 
 ## 模型请求限额面板
 

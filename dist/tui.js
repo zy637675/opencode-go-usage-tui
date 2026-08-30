@@ -1,17 +1,8 @@
 // src/index.tsx
-import { createComponent as _$createComponent } from "@opentui/solid";
-import { use as _$use } from "@opentui/solid";
-import { createTextNode as _$createTextNode } from "@opentui/solid";
-import { insertNode as _$insertNode } from "@opentui/solid";
-import { memo as _$memo } from "@opentui/solid";
-import { effect as _$effect } from "@opentui/solid";
-import { insert as _$insert } from "@opentui/solid";
-import { setProp as _$setProp } from "@opentui/solid";
-import { createElement as _$createElement } from "@opentui/solid";
-import { createSignal, createEffect, onMount, onCleanup, Show } from "solid-js";
-import { readFileSync as readFileSync2, writeFileSync as writeFileSync2, mkdirSync as mkdirSync2, renameSync, existsSync as existsSync2 } from "node:fs";
-import { join as join2, dirname as dirname2 } from "node:path";
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createComponent as _$createComponent4 } from "@opentui/solid";
+
+// src/state.ts
+import { createSignal } from "solid-js";
 
 // src/i18n.ts
 var ZH_T = {
@@ -31,6 +22,7 @@ var ZH_T = {
   notConfiguredHint: "\u8F93\u5165 /go-config \u8BBE\u7F6E",
   loading: "\u52A0\u8F7D\u4E2D...",
   queryFailed: "\u67E5\u8BE2\u5931\u8D25",
+  noData: "\u65E0\u6570\u636E",
   cookieExpired: "cookie \u5DF2\u8FC7\u671F",
   reconfigureHint: "\u8F93\u5165 /go-config \u91CD\u65B0\u914D\u7F6E",
   resetDone: "\u5DF2\u91CD\u7F6E",
@@ -60,6 +52,7 @@ var ZH_T = {
   priceTitle: "\u6A21\u578B\u9650\u989D",
   priceLoading: "\u6293\u53D6\u9650\u989D\u4E2D...",
   priceError: "\u9650\u989D\u6293\u53D6\u5931\u8D25",
+  priceErrorFormat: "\u5B98\u65B9\u9875\u9762\u7ED3\u6784\u5DF2\u53D8\u66F4\uFF0C\u8BF7\u5347\u7EA7\u63D2\u4EF6",
   priceUpdated: "\u66F4\u65B0\u65F6\u95F4",
   priceChanged: "\u9650\u989D\u6709\u53D8\u5316",
   priceNoChange: "\u65E0\u53D8\u5316",
@@ -126,6 +119,7 @@ var EN_T = {
   notConfiguredHint: "Run /go-config to set up",
   loading: "Loading...",
   queryFailed: "Query failed",
+  noData: "No data",
   cookieExpired: "Cookie expired",
   reconfigureHint: "Run /go-config to reconfigure",
   resetDone: "Reset",
@@ -155,6 +149,7 @@ var EN_T = {
   priceTitle: "Model Limits",
   priceLoading: "Fetching limits...",
   priceError: "Limit fetch failed",
+  priceErrorFormat: "Official page structure changed; please update the plugin",
   priceUpdated: "Limits updated",
   priceChanged: "Limits changed",
   priceNoChange: "No changes",
@@ -229,12 +224,927 @@ function detectLang() {
   }
 }
 
-// src/pricing.ts
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+// src/state.ts
+var [configTick, setConfigTick] = createSignal(0);
+var [langCode, setLangCode] = createSignal(detectLang());
+var t = createT(() => langCode());
+var [sharedPricing, setSharedPricing] = createSignal(null);
+var _pricingPollStarted = false;
+var _pricingBootTimer = null;
+var _pricingPollTimer = null;
+var _pricingPollOwner = null;
+function claimPricingPoll(token) {
+  if (_pricingPollStarted) return false;
+  _pricingPollStarted = true;
+  _pricingPollOwner = token;
+  return true;
+}
+function setPricingBootTimer(t2) {
+  _pricingBootTimer = t2;
+}
+function setPricingPollTimer(t2) {
+  _pricingPollTimer = t2;
+}
+function getPricingPollTimer() {
+  return _pricingPollTimer;
+}
+function releasePricingPoll(token) {
+  if (_pricingPollOwner !== token) return;
+  if (_pricingBootTimer) {
+    clearTimeout(_pricingBootTimer);
+    _pricingBootTimer = null;
+  }
+  if (_pricingPollTimer) {
+    clearTimeout(_pricingPollTimer);
+    _pricingPollTimer = null;
+  }
+  _pricingPollOwner = null;
+  _pricingPollStarted = false;
+}
+var SIDEBAR_MIN_COLS = 90;
+var [termCols, setTermCols] = createSignal(
+  typeof process !== "undefined" && process.stdout?.columns || 100
+);
+try {
+  ;
+  process.stdout.on("resize", () => {
+    const c = process.stdout?.columns | 0;
+    if (c > 0) setTermCols(c);
+  });
+} catch {
+}
+
+// src/helpers.ts
+var VERSION = "1.3.7";
+function formatReset(sec) {
+  if (sec <= 0) return t("resetDone");
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor(sec % 86400 / 3600);
+  const m = Math.floor(sec % 3600 / 60);
+  if (d > 0) return t("dayHour", { d, h });
+  if (h > 0) return t("hourMin", { h, m });
+  return t("minute", { m });
+}
+function progressBar(percent, width) {
+  const clamped = Math.max(0, Math.min(100, percent));
+  const filled = Math.round(clamped / 100 * width);
+  const empty = Math.max(0, width - filled);
+  return "\u2588".repeat(filled) + "\u2591".repeat(empty);
+}
+function visualWidth(s) {
+  let w = 0;
+  for (const c of s) {
+    const code = c.codePointAt(0) ?? 0;
+    w += code >= 4352 && code <= 4447 || code >= 11904 && code <= 42191 || code >= 44032 && code <= 55203 || code >= 63744 && code <= 64255 || code >= 65281 && code <= 65376 || code >= 65504 && code <= 65510 ? 2 : 1;
+  }
+  return w;
+}
+var FALLBACK = {
+  primary: "#8B9DAF",
+  text: "#C5C5BB",
+  muted: "#7A7A72",
+  success: "#9CAF8B",
+  warning: "#C5B88D",
+  error: "#B08A8A",
+  border: "#6B6B63"
+};
+function hex(raw) {
+  if (typeof raw === "string" && raw.startsWith("#") && raw.length >= 7) return raw;
+  if (raw && typeof raw === "object" && typeof raw.r === "number") {
+    const r = Math.round(raw.r * 255), g = Math.round(raw.g * 255), b = Math.round(raw.b * 255);
+    return "#" + [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("");
+  }
+  return "";
+}
+function kvTryGet(api, key) {
+  try {
+    return api.kv.get(key);
+  } catch {
+    return void 0;
+  }
+}
+function kvTrySet(api, key, val) {
+  try {
+    api.kv.set(key, val);
+  } catch {
+  }
+}
+
+// src/config.ts
+import { readFileSync, writeFileSync, mkdirSync, renameSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+var CHECK_INTERVAL = Number(process?.env?.OPENCODE_GO_CHECK_INTERVAL ?? 6e4);
+var WARN_THRESHOLD = Number(process?.env?.OPENCODE_GO_WARN_THRESHOLD ?? 0.8);
+var CONFIG_DIR = process?.env?.OPENCODE_CONFIG_DIR || (process?.env?.USERPROFILE ? `${process.env.USERPROFILE}\\.config\\opencode` : "") || process?.env?.HOME + "/.config/opencode";
+var CONFIG_FILE = join(CONFIG_DIR, "go-usage-config.json");
+var COOKIE_ENC_FILE = join(CONFIG_DIR, "go-auth-cookie.enc");
+var KEY_FILE = join(CONFIG_DIR, ".encryption-key");
+var COOKIE_PLAIN_FILE = `${CONFIG_DIR}\\go-auth-cookie.txt`;
+var KV_PREFIX = "go-usage";
+function loadEncryptionKey() {
+  try {
+    const hex2 = readFileSync(KEY_FILE, "utf8").trim();
+    if (hex2) return Buffer.from(hex2, "hex");
+  } catch {
+  }
+  const key = randomBytes(32);
+  mkdirSync(dirname(KEY_FILE), { recursive: true });
+  writeFileSync(KEY_FILE, key.toString("hex"), { encoding: "utf8", mode: 384 });
+  return key;
+}
+function encryptText(text) {
+  const key = loadEncryptionKey();
+  const iv = randomBytes(16);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const data = cipher.update(text, "utf8", "hex") + cipher.final("hex");
+  return JSON.stringify({ v: 1, iv: iv.toString("hex"), data, tag: cipher.getAuthTag().toString("hex") });
+}
+function decryptText(encJson) {
+  const { iv, data, tag } = JSON.parse(encJson);
+  const key = loadEncryptionKey();
+  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "hex"));
+  decipher.setAuthTag(Buffer.from(tag, "hex"));
+  return decipher.update(data, "hex", "utf8") + decipher.final("utf8");
+}
+function readJsonFile(file) {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+function loadConfig() {
+  const env = process?.env ?? {};
+  const fileCfg = readJsonFile(CONFIG_FILE) ?? {};
+  if (env.OPENCODE_GO_AUTH_COOKIE) {
+    return {
+      workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "",
+      authCookie: env.OPENCODE_GO_AUTH_COOKIE,
+      usagePanel: fileCfg.ui?.usage_panel ?? true,
+      pricePanel: fileCfg.ui?.price_panel ?? true,
+      focusModels: fileCfg.focus_models ?? [],
+      refreshIntervalMs: (fileCfg.refresh_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3)) * 1e3,
+      pricingIntervalMs: (fileCfg.pricing_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3 * 30)) * 1e3
+    };
+  }
+  try {
+    if (existsSync(COOKIE_ENC_FILE)) {
+      const cookie = decryptText(readFileSync(COOKIE_ENC_FILE, "utf8"));
+      if (cookie) {
+        return {
+          workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "",
+          authCookie: cookie,
+          usagePanel: fileCfg.ui?.usage_panel ?? true,
+          pricePanel: fileCfg.ui?.price_panel ?? true,
+          focusModels: fileCfg.focus_models ?? [],
+          refreshIntervalMs: (fileCfg.refresh_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3)) * 1e3,
+          pricingIntervalMs: (fileCfg.pricing_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3 * 30)) * 1e3
+        };
+      }
+    }
+  } catch {
+  }
+  const legacyCookie = fileCfg.auth_cookie || fileCfg.cookie || (() => {
+    try {
+      return readFileSync(COOKIE_PLAIN_FILE, "utf8").trim();
+    } catch {
+      return "";
+    }
+  })();
+  if (legacyCookie) {
+    const enc = encryptText(legacyCookie);
+    mkdirSync(CONFIG_DIR, { recursive: true });
+    writeFileSync(COOKIE_ENC_FILE, enc, "utf8");
+    const cleanCfg = { ...fileCfg };
+    delete cleanCfg.cookie;
+    delete cleanCfg.auth_cookie;
+    try {
+      writeFileSync(CONFIG_FILE, JSON.stringify(cleanCfg, null, 2), "utf8");
+    } catch {
+    }
+    try {
+      if (existsSync(COOKIE_PLAIN_FILE)) renameSync(COOKIE_PLAIN_FILE, COOKIE_PLAIN_FILE + ".bak");
+    } catch {
+    }
+    return {
+      workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "",
+      authCookie: legacyCookie,
+      usagePanel: fileCfg.ui?.usage_panel ?? true,
+      pricePanel: fileCfg.ui?.price_panel ?? true,
+      focusModels: fileCfg.focus_models ?? [],
+      refreshIntervalMs: (fileCfg.refresh_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3)) * 1e3,
+      pricingIntervalMs: (fileCfg.pricing_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3 * 30)) * 1e3
+    };
+  }
+  return {
+    workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "",
+    authCookie: "",
+    usagePanel: fileCfg.ui?.usage_panel ?? true,
+    pricePanel: fileCfg.ui?.price_panel ?? true,
+    focusModels: fileCfg.focus_models ?? [],
+    refreshIntervalMs: (fileCfg.refresh_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3)) * 1e3,
+    pricingIntervalMs: (fileCfg.pricing_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3 * 30)) * 1e3
+  };
+}
+function saveConfig(patch) {
+  const fileCfg = readJsonFile(CONFIG_FILE) ?? {};
+  if (patch.workspace_id !== void 0) fileCfg.workspace_id = patch.workspace_id;
+  if (patch.cookie !== void 0) {
+    if (patch.cookie) {
+      mkdirSync(CONFIG_DIR, { recursive: true });
+      writeFileSync(COOKIE_ENC_FILE, encryptText(patch.cookie), "utf8");
+      delete fileCfg.cookie;
+      delete fileCfg.auth_cookie;
+      try {
+        if (existsSync(COOKIE_PLAIN_FILE)) renameSync(COOKIE_PLAIN_FILE, COOKIE_PLAIN_FILE + ".bak");
+      } catch {
+      }
+    } else {
+      try {
+        if (existsSync(COOKIE_ENC_FILE)) renameSync(COOKIE_ENC_FILE, COOKIE_ENC_FILE + ".bak");
+      } catch {
+      }
+    }
+  }
+  if (patch.ui !== void 0) {
+    fileCfg.ui = { ...fileCfg.ui ?? {}, ...patch.ui };
+  }
+  if (patch.focus_models !== void 0) fileCfg.focus_models = patch.focus_models;
+  if (patch.refresh_interval_sec !== void 0) fileCfg.refresh_interval_sec = patch.refresh_interval_sec;
+  if (patch.pricing_interval_sec !== void 0) fileCfg.pricing_interval_sec = patch.pricing_interval_sec;
+  try {
+    mkdirSync(dirname(CONFIG_FILE), { recursive: true });
+    writeFileSync(CONFIG_FILE, JSON.stringify(fileCfg, null, 2), "utf8");
+  } catch {
+  }
+}
+
+// src/panels/GoUsagePanel.tsx
+import { createComponent as _$createComponent } from "@opentui/solid";
+import { use as _$use } from "@opentui/solid";
+import { createTextNode as _$createTextNode } from "@opentui/solid";
+import { insertNode as _$insertNode } from "@opentui/solid";
+import { memo as _$memo } from "@opentui/solid";
+import { effect as _$effect } from "@opentui/solid";
+import { insert as _$insert } from "@opentui/solid";
+import { setProp as _$setProp } from "@opentui/solid";
+import { createElement as _$createElement } from "@opentui/solid";
+import { createSignal as createSignal3, createEffect as createEffect2, onMount, onCleanup as onCleanup2, Show } from "solid-js";
+
+// src/api.ts
+var REQUEST_TIMEOUT = 1e4;
+var USAGE_AGG_ID = "c7389bd0e731f80f49593e5ee53835475f4e28594dd6bd83eb229bab753498cd";
+var USAGE_DETAILS_ID = "ba154d05c4028a885b8c753f9def7e45d87eb982e65fa8b14254cbe636168914";
+var UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
+async function fetchWithTimeout(url, opts, ms, externalSignal) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  const onAbort = () => ctrl.abort();
+  externalSignal?.addEventListener("abort", onAbort);
+  const signal = externalSignal ? AbortSignal.any([ctrl.signal, externalSignal]) : ctrl.signal;
+  try {
+    return await fetch(url, { ...opts, signal });
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener("abort", onAbort);
+  }
+}
+async function fetchUsage(workspaceId, authCookie, signal) {
+  if (!workspaceId || !authCookie) return { error: "not_configured" };
+  try {
+    const res = await fetchWithTimeout(
+      "https://opencode.ai/_server",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-server-id": USAGE_AGG_ID,
+          "x-server-instance": "go-usage-tui",
+          "cookie": `auth=${authCookie}`,
+          "user-agent": UA
+        },
+        body: JSON.stringify({
+          t: { t: 9, i: 0, l: 1, a: [{ t: 1, s: workspaceId }], o: 0 },
+          f: 31,
+          m: []
+        })
+      },
+      REQUEST_TIMEOUT,
+      signal
+    );
+    const text = await res.text();
+    if (!res.ok) {
+      if (res.status === 302) return { error: "cookie_expired" };
+      return null;
+    }
+    if (text.includes("/auth/authorize") || text.includes("location")) {
+      return { error: "cookie_expired" };
+    }
+    const extract = (key) => {
+      const m = text.match(new RegExp(`${key}:[^}]*?\\{status:"[^"]*",resetInSec:(\\d+),usagePercent:([\\d.]+)`));
+      if (!m) return null;
+      return { resetInSec: Number(m[1]), usagePercent: Number(m[2]) };
+    };
+    const rollingUsage = extract("rollingUsage");
+    const weeklyUsage = extract("weeklyUsage");
+    const monthlyUsage = extract("monthlyUsage");
+    if (!rollingUsage || !weeklyUsage || !monthlyUsage) return null;
+    return { rollingUsage, weeklyUsage, monthlyUsage };
+  } catch {
+    return null;
+  }
+}
+async function fetchUsageBreakdown(workspaceId, authCookie, range, signal) {
+  if (!workspaceId || !authCookie) return null;
+  const args = { t: { t: 9, i: 0, l: 2, a: [{ t: 1, s: workspaceId }, { t: 1, s: range }], o: 0 }, f: 31, m: [] };
+  try {
+    const res = await fetchWithTimeout(
+      "https://opencode.ai/_server",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-server-id": USAGE_DETAILS_ID,
+          "x-server-instance": "go-usage-tui",
+          "cookie": `auth=${authCookie}`,
+          "user-agent": UA
+        },
+        body: JSON.stringify(args)
+      },
+      8e3,
+      signal
+    );
+    if (!res.ok) return null;
+    const text = await res.text();
+    const usageM = text.match(/usage:(\d+)/);
+    const limitM = text.match(/limit:(\d+)/);
+    const pctM = text.match(/usagePercent:([\d.]+)/);
+    const rows = [];
+    let pos = 0;
+    let guard = 0;
+    while (guard++ < 200) {
+      const s = text.indexOf('{model:"', pos);
+      if (s < 0) break;
+      const e = text.indexOf("}", s);
+      if (e < 0 || e - s > 600) break;
+      const block = text.slice(s, e + 1);
+      const nm = block.match(/model:"([^"]*)"/);
+      const name = block.match(/name:"([^"]*)"/)?.[1];
+      const cost = block.match(/cost:([\d.]+)/)?.[1];
+      const qc = block.match(/quotaCost:([\d.]+)/)?.[1];
+      const mul = block.match(/multiplier:([\d.]+)/)?.[1];
+      const est = block.match(/estimated:(!?\w+)/)?.[1];
+      const contrib = block.match(/contributionPercent:([\d.]+)/)?.[1];
+      if (nm && name != null && cost != null) {
+        rows.push({
+          model: nm[1],
+          name,
+          cost: Number(cost),
+          quotaCost: qc ? Number(qc) : 0,
+          multiplier: mul ? Number(mul) : 1,
+          estimated: est === "!0" || est === "true",
+          contributionPercent: contrib ? Number(contrib) : 0
+        });
+      }
+      pos = e + 1;
+    }
+    if (!usageM || !limitM || !pctM) return null;
+    const usage = Number(usageM[1]);
+    if (usage > 0 && rows.length === 0) return null;
+    return { usage, limit: Number(limitM[1]), usagePercent: Number(pctM[1]), rows };
+  } catch {
+    return null;
+  }
+}
+
+// src/hooks.ts
+import { createSignal as createSignal2, createEffect, onCleanup } from "solid-js";
+function useThemeColors(theme) {
+  const [pal, setPal] = createSignal2({ ...FALLBACK });
+  createEffect(() => {
+    const th = theme;
+    const p = { ...FALLBACK };
+    for (const k of Object.keys(FALLBACK)) {
+      const h = hex(th?.[k]);
+      if (h) p[k] = h;
+    }
+    setPal(p);
+  });
+  return () => pal();
+}
+function usePanelBox(onWidthChange) {
+  const [panelWidth, setPanelWidth] = createSignal2(24);
+  let boxEl;
+  let resizeTimeout = null;
+  const boxRef = (el) => {
+    boxEl = el;
+  };
+  const onSizeChange = () => {
+    if (resizeTimeout) clearTimeout(resizeTimeout);
+    resizeTimeout = setTimeout(() => {
+      if (!boxEl) return;
+      const w = Math.max(20, boxEl.width ?? 24);
+      if (w !== panelWidth()) {
+        setPanelWidth(w);
+        onWidthChange?.();
+      }
+    }, 100);
+  };
+  const syncPanelWidth = () => {
+    if (!boxEl) return false;
+    const w = Math.max(20, boxEl.width ?? 24);
+    if (w !== panelWidth()) {
+      setPanelWidth(w);
+      onWidthChange?.();
+    }
+    return boxEl.width > 0;
+  };
+  onCleanup(() => {
+    if (resizeTimeout) {
+      clearTimeout(resizeTimeout);
+      resizeTimeout = null;
+    }
+  });
+  return { boxRef, panelWidth, onSizeChange, syncPanelWidth };
+}
+
+// src/panels/GoUsagePanel.tsx
+function GoUsagePanel(props) {
+  const [usage, setUsage] = createSignal3(null);
+  const [open, setOpen] = createSignal3(true);
+  const [error, setError] = createSignal3("");
+  const [configured, setConfigured] = createSignal3(true);
+  const [lastUpdated, setLastUpdated] = createSignal3("");
+  const [cfg, setCfg] = createSignal3(loadConfig());
+  const [detailRanges, setDetailRanges] = createSignal3(/* @__PURE__ */ new Set());
+  const [modelUsage, setModelUsage] = createSignal3({});
+  const [uiTick, setUiTick] = createSignal3(0);
+  createEffect2(() => {
+    void configTick();
+    setCfg(loadConfig());
+  });
+  const {
+    boxRef,
+    panelWidth,
+    onSizeChange
+  } = usePanelBox();
+  let abortController = null;
+  let isRefreshing = false;
+  const breakdownAborts = /* @__PURE__ */ new Set();
+  function cleanupPendingRequest() {
+    if (abortController) {
+      abortController.abort();
+      abortController = null;
+    }
+  }
+  async function refresh() {
+    if (isRefreshing) return false;
+    const cfg2 = loadConfig();
+    if (!cfg2.workspaceId || !cfg2.authCookie) {
+      setConfigured(false);
+      setUsage(null);
+      setError("");
+      return false;
+    }
+    setConfigured(true);
+    abortController?.abort();
+    abortController = new AbortController();
+    const signal = abortController.signal;
+    isRefreshing = true;
+    try {
+      const u = await fetchUsage(cfg2.workspaceId, cfg2.authCookie, signal);
+      if (signal.aborted) return false;
+      if (u === null) {
+        setError(t("queryFailed"));
+        return false;
+      }
+      if (u.error === "cookie_expired") {
+        setError(t("cookieExpired"));
+        return false;
+      }
+      if (u.error === "not_configured") {
+        setConfigured(false);
+        return false;
+      }
+      setUsage(u);
+      setLastUpdated((/* @__PURE__ */ new Date()).toLocaleTimeString());
+      setError("");
+      detailRanges().forEach((r) => refreshModelUsage(r));
+      setTimeout(() => setUiTick((v) => v + 1), 150);
+      setTimeout(() => setUiTick((v) => v + 1), 500);
+      return true;
+    } catch {
+      setError(t("queryFailed"));
+      return false;
+    } finally {
+      isRefreshing = false;
+    }
+  }
+  onMount(() => {
+    createEffect2(() => {
+      void configTick();
+      let cancelled = false;
+      let timer = null;
+      let failures = 0;
+      const schedule = async () => {
+        const ok = await refresh();
+        if (cancelled) return;
+        failures = ok ? 0 : failures + 1;
+        const base = loadConfig().refreshIntervalMs;
+        const delay = failures >= 3 ? Math.min(base * 5, 6e5) : base;
+        timer = setTimeout(schedule, delay);
+        timer.unref?.();
+      };
+      schedule();
+      onCleanup2(() => {
+        cancelled = true;
+        if (timer) clearTimeout(timer);
+      });
+    });
+    onCleanup2(() => {
+      cleanupPendingRequest();
+      breakdownAborts.forEach((c) => c.abort());
+      breakdownAborts.clear();
+    });
+  });
+  const colors = useThemeColors(props.theme);
+  const barW = () => Math.max(4, Math.min(12, panelWidth() - 34));
+  const colorFor = (percent) => {
+    const c = colors();
+    if (percent >= WARN_THRESHOLD * 100) return c.error;
+    if (percent >= 50) return c.warning;
+    return c.success;
+  };
+  const fmtUsd = (v, d = 2) => `$${(v / 1e8).toFixed(d)}`;
+  const fmtPct = (v) => `${Math.round(v * 10) / 10}%`;
+  const padEnd = (s, w) => {
+    const cur = visualWidth(s);
+    return cur >= w ? s : s + " ".repeat(w - cur);
+  };
+  const padStart = (s, w) => {
+    const cur = visualWidth(s);
+    return cur >= w ? s : " ".repeat(w - cur) + s;
+  };
+  const abbrevName = (name, maxLen) => {
+    if (visualWidth(name) <= maxLen) return name;
+    let out = "";
+    let w = 0;
+    for (const c of name) {
+      const cw = visualWidth(c);
+      if (w + cw > maxLen - 1) break;
+      out += c;
+      w += cw;
+    }
+    return out + "\u2026";
+  };
+  async function refreshModelUsage(range) {
+    const cfg2 = loadConfig();
+    if (!cfg2.workspaceId || !cfg2.authCookie) return;
+    const ctrl = new AbortController();
+    breakdownAborts.add(ctrl);
+    try {
+      const data = await fetchUsageBreakdown(cfg2.workspaceId, cfg2.authCookie, range, ctrl.signal);
+      setModelUsage((prev) => ({
+        ...prev,
+        [range]: data
+      }));
+    } finally {
+      breakdownAborts.delete(ctrl);
+    }
+  }
+  function toggleDetail(range) {
+    setDetailRanges((prev) => {
+      const next = new Set(prev);
+      if (next.has(range)) next.delete(range);
+      else next.add(range);
+      return next;
+    });
+    if (modelUsage()[range] === void 0 || modelUsage()[range] === null) refreshModelUsage(range);
+    setTimeout(() => setUiTick((v) => v + 1), 150);
+    setTimeout(() => setUiTick((v) => v + 1), 500);
+  }
+  const renderModelUsageTable = (range) => {
+    const st = modelUsage()[range];
+    if (st === void 0) return [(() => {
+      var _el$ = _$createElement("text");
+      _$setProp(_el$, "selectable", false);
+      _$insert(_el$, () => t("loading"));
+      _$effect((_$p) => _$setProp(_el$, "fg", colors().muted, _$p));
+      return _el$;
+    })()];
+    if (st === null) return [(() => {
+      var _el$2 = _$createElement("text");
+      _$setProp(_el$2, "selectable", false);
+      _$insert(_el$2, () => t("queryFailed"));
+      _$effect((_$p) => _$setProp(_el$2, "fg", colors().muted, _$p));
+      return _el$2;
+    })()];
+    if (st.rows.length === 0) return [(() => {
+      var _el$3 = _$createElement("text");
+      _$setProp(_el$3, "selectable", false);
+      _$insert(_el$3, () => t("noData"));
+      _$effect((_$p) => _$setProp(_el$3, "fg", colors().muted, _$p));
+      return _el$3;
+    })()];
+    try {
+      const avail = Math.max(12, panelWidth() - 4);
+      const pctW = Math.max(visualWidth(t("usageColPct")), ...st.rows.map((r) => visualWidth(fmtPct(r.contributionPercent))));
+      const nameW = Math.max(4, avail - pctW - 1);
+      const labelW = Math.max(visualWidth(t("usageColCost")), visualWidth(t("usageColQuota")));
+      const lines = [(() => {
+        var _el$4 = _$createElement("text");
+        _$setProp(_el$4, "selectable", false);
+        _$insert(_el$4, () => padEnd(t("usageColModel"), nameW) + " " + padStart(t("usageColPct"), pctW));
+        _$effect((_$p) => _$setProp(_el$4, "fg", colors().muted, _$p));
+        return _el$4;
+      })()];
+      for (const r of st.rows) {
+        const pct = fmtPct(r.contributionPercent);
+        const cost = fmtUsd(r.cost, 4);
+        const quota = fmtUsd(r.multiplier > 0 ? st.limit / r.multiplier : 0);
+        lines.push((() => {
+          var _el$5 = _$createElement("text");
+          _$setProp(_el$5, "selectable", false);
+          _$insert(_el$5, () => padEnd(abbrevName(r.name, nameW), nameW) + " " + padStart(pct, pctW));
+          _$effect((_$p) => _$setProp(_el$5, "fg", colors().text, _$p));
+          return _el$5;
+        })(), (() => {
+          var _el$6 = _$createElement("text");
+          _$setProp(_el$6, "selectable", false);
+          _$insert(_el$6, () => "  " + padEnd(t("usageColCost"), labelW) + "  " + cost);
+          _$effect((_$p) => _$setProp(_el$6, "fg", colors().muted, _$p));
+          return _el$6;
+        })(), (() => {
+          var _el$7 = _$createElement("text");
+          _$setProp(_el$7, "selectable", false);
+          _$insert(_el$7, () => "  " + padEnd(t("usageColQuota"), labelW) + "  " + quota);
+          _$effect((_$p) => _$setProp(_el$7, "fg", colors().muted, _$p));
+          return _el$7;
+        })());
+      }
+      return lines;
+    } catch (e) {
+      return [(() => {
+        var _el$8 = _$createElement("text");
+        _$setProp(_el$8, "selectable", false);
+        _$insert(_el$8, () => `${t("queryFailed")} ${e}`);
+        _$effect((_$p) => _$setProp(_el$8, "fg", colors().error, _$p));
+        return _el$8;
+      })()];
+    }
+  };
+  const renderUsageBlock = (range, label, u) => {
+    void uiTick();
+    const isOpen = detailRanges().has(range);
+    return (() => {
+      var _el$9 = _$createElement("box"), _el$0 = _$createElement("text");
+      _$insertNode(_el$9, _el$0);
+      _$setProp(_el$9, "flexDirection", "column");
+      _$setProp(_el$9, "gap", 0);
+      _$insert(_el$9, () => renderRow(label, u), _el$0);
+      _$setProp(_el$0, "height", 1);
+      _$setProp(_el$0, "selectable", false);
+      _$setProp(_el$0, "onMouseUp", (e) => {
+        e.preventDefault();
+        toggleDetail(range);
+      });
+      _$insert(_el$0, () => isOpen ? t("hideDetails") : t("showDetails"));
+      _$insert(_el$9, () => isOpen ? renderModelUsageTable(range) : null, null);
+      _$effect((_$p) => _$setProp(_el$0, "fg", colors().muted, _$p));
+      return _el$9;
+    })();
+  };
+  const renderRow = (label, u) => {
+    const labelW = visualWidth(label);
+    const pad = Math.max(0, 9 - labelW);
+    return (() => {
+      var _el$1 = _$createElement("text"), _el$10 = _$createElement("span"), _el$11 = _$createElement("span"), _el$12 = _$createElement("span"), _el$13 = _$createElement("span"), _el$15 = _$createElement("span"), _el$16 = _$createTextNode(`%`), _el$17 = _$createElement("span"), _el$18 = _$createTextNode(` `);
+      _$insertNode(_el$1, _el$10);
+      _$insertNode(_el$1, _el$11);
+      _$insertNode(_el$1, _el$12);
+      _$insertNode(_el$1, _el$13);
+      _$insertNode(_el$1, _el$15);
+      _$insertNode(_el$1, _el$17);
+      _$setProp(_el$1, "height", 1);
+      _$setProp(_el$1, "selectable", false);
+      _$insert(_el$10, label);
+      _$insert(_el$11, () => " ".repeat(pad + 1));
+      _$insert(_el$12, () => progressBar(u.usagePercent, barW()));
+      _$insertNode(_el$13, _$createTextNode(` `));
+      _$insertNode(_el$15, _el$16);
+      _$insert(_el$15, () => u.usagePercent, _el$16);
+      _$insertNode(_el$17, _el$18);
+      _$insert(_el$17, () => formatReset(u.resetInSec), null);
+      _$effect((_p$) => {
+        var _v$ = {
+          fg: colors().text
+        }, _v$2 = {
+          fg: colorFor(u.usagePercent)
+        }, _v$3 = {
+          fg: colorFor(u.usagePercent)
+        }, _v$4 = {
+          fg: colors().muted
+        };
+        _v$ !== _p$.e && (_p$.e = _$setProp(_el$10, "style", _v$, _p$.e));
+        _v$2 !== _p$.t && (_p$.t = _$setProp(_el$12, "style", _v$2, _p$.t));
+        _v$3 !== _p$.a && (_p$.a = _$setProp(_el$15, "style", _v$3, _p$.a));
+        _v$4 !== _p$.o && (_p$.o = _$setProp(_el$17, "style", _v$4, _p$.o));
+        return _p$;
+      }, {
+        e: void 0,
+        t: void 0,
+        a: void 0,
+        o: void 0
+      });
+      return _el$1;
+    })();
+  };
+  const sep = () => "\u2500".repeat(Math.max(1, panelWidth() - 4));
+  return _$createComponent(Show, {
+    get when() {
+      return termCols() >= SIDEBAR_MIN_COLS;
+    },
+    get children() {
+      var _el$19 = _$createElement("box"), _el$20 = _$createElement("text"), _el$21 = _$createElement("span"), _el$22 = _$createElement("span"), _el$23 = _$createElement("b"), _el$24 = _$createElement("span"), _el$25 = _$createTextNode(` v`);
+      _$insertNode(_el$19, _el$20);
+      _$use(boxRef, _el$19);
+      _$setProp(_el$19, "border", true);
+      _$setProp(_el$19, "paddingLeft", 1);
+      _$setProp(_el$19, "paddingRight", 1);
+      _$setProp(_el$19, "flexDirection", "column");
+      _$setProp(_el$19, "gap", 0);
+      _$setProp(_el$19, "onSizeChange", onSizeChange);
+      _$insertNode(_el$20, _el$21);
+      _$insertNode(_el$20, _el$22);
+      _$insertNode(_el$20, _el$24);
+      _$setProp(_el$20, "selectable", false);
+      _$setProp(_el$20, "onMouseUp", (e) => {
+        e.preventDefault();
+        setOpen((o) => !o);
+      });
+      _$insert(_el$21, () => open() ? "\u25BC " : "\u25B6 ");
+      _$insertNode(_el$22, _el$23);
+      _$insert(_el$23, () => t("panelTitle"));
+      _$insertNode(_el$24, _el$25);
+      _$insert(_el$24, VERSION, null);
+      _$insert(_el$20, _$createComponent(Show, {
+        get when() {
+          return _$memo(() => !!!open())() && usage();
+        },
+        get children() {
+          var _el$26 = _$createElement("span"), _el$27 = _$createTextNode(`  `), _el$28 = _$createTextNode(` `), _el$29 = _$createTextNode(`%`);
+          _$insertNode(_el$26, _el$27);
+          _$insertNode(_el$26, _el$28);
+          _$insertNode(_el$26, _el$29);
+          _$insert(_el$26, () => t("weeklyShort"), _el$28);
+          _$insert(_el$26, () => usage().weeklyUsage.usagePercent, _el$29);
+          _$effect((_$p) => _$setProp(_el$26, "style", {
+            fg: colorFor(usage().weeklyUsage.usagePercent)
+          }, _$p));
+          return _el$26;
+        }
+      }), null);
+      _$insert(_el$19, _$createComponent(Show, {
+        get when() {
+          return open();
+        },
+        get children() {
+          return [(() => {
+            var _el$30 = _$createElement("text");
+            _$setProp(_el$30, "selectable", false);
+            _$insert(_el$30, sep);
+            _$effect((_$p) => _$setProp(_el$30, "fg", colors().muted, _$p));
+            return _el$30;
+          })(), _$createComponent(Show, {
+            get when() {
+              return !configured();
+            },
+            get children() {
+              return [(() => {
+                var _el$31 = _$createElement("text");
+                _$setProp(_el$31, "selectable", false);
+                _$insert(_el$31, () => t("notConfigured"));
+                _$effect((_$p) => _$setProp(_el$31, "fg", colors().warning, _$p));
+                return _el$31;
+              })(), (() => {
+                var _el$32 = _$createElement("text");
+                _$setProp(_el$32, "selectable", false);
+                _$insert(_el$32, () => t("notConfiguredHint"));
+                _$effect((_$p) => _$setProp(_el$32, "fg", colors().muted, _$p));
+                return _el$32;
+              })()];
+            }
+          }), _$createComponent(Show, {
+            get when() {
+              return _$memo(() => !!configured())() && error();
+            },
+            get fallback() {
+              return _$createComponent(Show, {
+                get when() {
+                  return _$memo(() => !!configured())() && usage();
+                },
+                get fallback() {
+                  return _$createComponent(Show, {
+                    get when() {
+                      return configured();
+                    },
+                    get children() {
+                      var _el$39 = _$createElement("text");
+                      _$setProp(_el$39, "selectable", false);
+                      _$insert(_el$39, () => t("loading"));
+                      _$effect((_$p) => _$setProp(_el$39, "fg", colors().muted, _$p));
+                      return _el$39;
+                    }
+                  });
+                },
+                get children() {
+                  return [_$memo(() => renderUsageBlock("rolling", t("rowRolling"), usage().rollingUsage)), _$memo(() => renderUsageBlock("weekly", t("rowWeekly"), usage().weeklyUsage)), _$memo(() => renderUsageBlock("monthly", t("rowMonthly"), usage().monthlyUsage)), (() => {
+                    var _el$35 = _$createElement("text"), _el$36 = _$createElement("span"), _el$37 = _$createTextNode(` `), _el$38 = _$createElement("span");
+                    _$insertNode(_el$35, _el$36);
+                    _$insertNode(_el$35, _el$38);
+                    _$setProp(_el$35, "selectable", false);
+                    _$insertNode(_el$36, _el$37);
+                    _$insert(_el$36, () => t("updatedAt"), _el$37);
+                    _$insert(_el$38, lastUpdated);
+                    _$effect((_p$) => {
+                      var _v$9 = {
+                        fg: colors().muted
+                      }, _v$0 = {
+                        fg: colors().muted
+                      };
+                      _v$9 !== _p$.e && (_p$.e = _$setProp(_el$36, "style", _v$9, _p$.e));
+                      _v$0 !== _p$.t && (_p$.t = _$setProp(_el$38, "style", _v$0, _p$.t));
+                      return _p$;
+                    }, {
+                      e: void 0,
+                      t: void 0
+                    });
+                    return _el$35;
+                  })()];
+                }
+              });
+            },
+            get children() {
+              return [(() => {
+                var _el$33 = _$createElement("text");
+                _$setProp(_el$33, "selectable", false);
+                _$insert(_el$33, error);
+                _$effect((_$p) => _$setProp(_el$33, "fg", colors().error, _$p));
+                return _el$33;
+              })(), (() => {
+                var _el$34 = _$createElement("text");
+                _$setProp(_el$34, "selectable", false);
+                _$insert(_el$34, () => t("reconfigureHint"));
+                _$effect((_$p) => _$setProp(_el$34, "fg", colors().muted, _$p));
+                return _el$34;
+              })()];
+            }
+          })];
+        }
+      }), null);
+      _$effect((_p$) => {
+        var _v$5 = colors().border, _v$6 = {
+          fg: colors().muted
+        }, _v$7 = {
+          fg: colors().primary
+        }, _v$8 = {
+          fg: colors().muted
+        };
+        _v$5 !== _p$.e && (_p$.e = _$setProp(_el$19, "borderColor", _v$5, _p$.e));
+        _v$6 !== _p$.t && (_p$.t = _$setProp(_el$21, "style", _v$6, _p$.t));
+        _v$7 !== _p$.a && (_p$.a = _$setProp(_el$22, "style", _v$7, _p$.a));
+        _v$8 !== _p$.o && (_p$.o = _$setProp(_el$24, "style", _v$8, _p$.o));
+        return _p$;
+      }, {
+        e: void 0,
+        t: void 0,
+        a: void 0,
+        o: void 0
+      });
+      return _el$19;
+    }
+  });
+}
+
+// src/panels/PricePanel.tsx
+import { createComponent as _$createComponent2 } from "@opentui/solid";
+import { createTextNode as _$createTextNode2 } from "@opentui/solid";
+import { insertNode as _$insertNode2 } from "@opentui/solid";
+import { use as _$use2 } from "@opentui/solid";
+import { effect as _$effect2 } from "@opentui/solid";
+import { memo as _$memo2 } from "@opentui/solid";
+import { insert as _$insert2 } from "@opentui/solid";
+import { setProp as _$setProp2 } from "@opentui/solid";
+import { createElement as _$createElement2 } from "@opentui/solid";
+import { createSignal as createSignal4, createEffect as createEffect3, onMount as onMount2, onCleanup as onCleanup3, Show as Show2, untrack } from "solid-js";
+
+// src/pricing.ts
+import { readFileSync as readFileSync2, writeFileSync as writeFileSync2, mkdirSync as mkdirSync2 } from "node:fs";
+import { join as join2, dirname as dirname2 } from "node:path";
 var DOCS_URL = "https://opencode.ai/docs/go";
 var PRICING_DIR = process?.env?.OPENCODE_CONFIG_DIR || (process?.env?.USERPROFILE ? `${process.env.USERPROFILE}\\.config\\opencode` : "") || process?.env?.HOME + "/.config/opencode";
-var PRICING_FILE = join(PRICING_DIR, "go-pricing-data.json");
+var PRICING_FILE = join2(PRICING_DIR, "go-pricing-data.json");
 function cleanText(html) {
   return html.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ").replace(/&#x27;|&#39;/g, "'").trim();
 }
@@ -288,18 +1198,31 @@ function extractLinks(html) {
   }
   return links;
 }
+var PricingError = class extends Error {
+  kind;
+  constructor(kind, message) {
+    super(message);
+    this.kind = kind;
+    this.name = "PricingError";
+  }
+};
 async function fetchPricing() {
-  const res = await fetch(DOCS_URL, {
-    headers: {
-      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-      "accept": "text/html"
-    },
-    signal: AbortSignal.timeout(15e3)
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  let res;
+  try {
+    res = await fetch(DOCS_URL, {
+      headers: {
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "accept": "text/html"
+      },
+      signal: AbortSignal.timeout(15e3)
+    });
+  } catch (e) {
+    throw new PricingError("network", `network: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (!res.ok) throw new PricingError("http", `HTTP ${res.status}`);
   const html = await res.text();
   const tables = extractTables(html);
-  if (tables.length < 4) throw new Error("Required tables not found");
+  if (tables.length < 4) throw new PricingError("format", "Required tables not found");
   const priceTable = tables[1];
   const limitTable = tables[0];
   const endpointTable = tables[2];
@@ -469,7 +1392,7 @@ function changeType(oldVal, newVal) {
 }
 function loadPricingStore() {
   try {
-    const data = JSON.parse(readFileSync(PRICING_FILE, "utf8"));
+    const data = JSON.parse(readFileSync2(PRICING_FILE, "utf8"));
     if (data && Array.isArray(data.current?.models)) return data;
   } catch {
   }
@@ -477,8 +1400,8 @@ function loadPricingStore() {
 }
 function savePricingStore(store) {
   try {
-    mkdirSync(dirname(PRICING_FILE), { recursive: true });
-    writeFileSync(PRICING_FILE, JSON.stringify(store, null, 2), "utf8");
+    mkdirSync2(dirname2(PRICING_FILE), { recursive: true });
+    writeFileSync2(PRICING_FILE, JSON.stringify(store, null, 2), "utf8");
   } catch {
   }
 }
@@ -499,911 +1422,55 @@ function updatePricingStore(newData) {
   return newStore;
 }
 
-// src/index.tsx
-var VERSION = "1.3.6";
-var CHECK_INTERVAL = Number(process?.env?.OPENCODE_GO_CHECK_INTERVAL ?? 6e4);
-var WARN_THRESHOLD = Number(process?.env?.OPENCODE_GO_WARN_THRESHOLD ?? 0.8);
-var CONFIG_DIR = process?.env?.OPENCODE_CONFIG_DIR || (process?.env?.USERPROFILE ? `${process.env.USERPROFILE}\\.config\\opencode` : "") || process?.env?.HOME + "/.config/opencode";
-var CONFIG_FILE = join2(CONFIG_DIR, "go-usage-config.json");
-var COOKIE_ENC_FILE = join2(CONFIG_DIR, "go-auth-cookie.enc");
-var KEY_FILE = join2(CONFIG_DIR, ".encryption-key");
-var COOKIE_PLAIN_FILE = `${CONFIG_DIR}\\go-auth-cookie.txt`;
-var KV_PREFIX = "go-usage";
-function loadEncryptionKey() {
-  try {
-    const hex2 = readFileSync2(KEY_FILE, "utf8").trim();
-    if (hex2) return Buffer.from(hex2, "hex");
-  } catch {
-  }
-  const key = randomBytes(32);
-  mkdirSync2(dirname2(KEY_FILE), {
-    recursive: true
-  });
-  writeFileSync2(KEY_FILE, key.toString("hex"), {
-    encoding: "utf8",
-    mode: 384
-  });
-  return key;
-}
-function encryptText(text) {
-  const key = loadEncryptionKey();
-  const iv = randomBytes(16);
-  const cipher = createCipheriv("aes-256-gcm", key, iv);
-  const data = cipher.update(text, "utf8", "hex") + cipher.final("hex");
-  return JSON.stringify({
-    v: 1,
-    iv: iv.toString("hex"),
-    data,
-    tag: cipher.getAuthTag().toString("hex")
-  });
-}
-function decryptText(encJson) {
-  const {
-    iv,
-    data,
-    tag
-  } = JSON.parse(encJson);
-  const key = loadEncryptionKey();
-  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "hex"));
-  decipher.setAuthTag(Buffer.from(tag, "hex"));
-  return decipher.update(data, "hex", "utf8") + decipher.final("utf8");
-}
-function readJsonFile(file) {
-  try {
-    return JSON.parse(readFileSync2(file, "utf8"));
-  } catch {
-    return null;
-  }
-}
-function loadConfig() {
-  const env = process?.env ?? {};
-  const fileCfg = readJsonFile(CONFIG_FILE) ?? {};
-  if (env.OPENCODE_GO_AUTH_COOKIE) {
-    return {
-      workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "",
-      authCookie: env.OPENCODE_GO_AUTH_COOKIE,
-      usagePanel: fileCfg.ui?.usage_panel ?? true,
-      pricePanel: fileCfg.ui?.price_panel ?? true,
-      focusModels: fileCfg.focus_models ?? [],
-      refreshIntervalMs: (fileCfg.refresh_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3)) * 1e3,
-      pricingIntervalMs: (fileCfg.pricing_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3 * 30)) * 1e3
-    };
-  }
-  try {
-    if (existsSync2(COOKIE_ENC_FILE)) {
-      const cookie = decryptText(readFileSync2(COOKIE_ENC_FILE, "utf8"));
-      if (cookie) {
-        return {
-          workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "",
-          authCookie: cookie,
-          usagePanel: fileCfg.ui?.usage_panel ?? true,
-          pricePanel: fileCfg.ui?.price_panel ?? true,
-          focusModels: fileCfg.focus_models ?? [],
-          refreshIntervalMs: (fileCfg.refresh_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3)) * 1e3,
-          pricingIntervalMs: (fileCfg.pricing_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3 * 30)) * 1e3
-        };
-      }
-    }
-  } catch {
-  }
-  const legacyCookie = fileCfg.auth_cookie || fileCfg.cookie || (() => {
-    try {
-      return readFileSync2(COOKIE_PLAIN_FILE, "utf8").trim();
-    } catch {
-      return "";
-    }
-  })();
-  if (legacyCookie) {
-    const enc = encryptText(legacyCookie);
-    mkdirSync2(CONFIG_DIR, {
-      recursive: true
-    });
-    writeFileSync2(COOKIE_ENC_FILE, enc, "utf8");
-    const cleanCfg = {
-      ...fileCfg
-    };
-    delete cleanCfg.cookie;
-    delete cleanCfg.auth_cookie;
-    try {
-      writeFileSync2(CONFIG_FILE, JSON.stringify(cleanCfg, null, 2), "utf8");
-    } catch {
-    }
-    try {
-      if (existsSync2(COOKIE_PLAIN_FILE)) renameSync(COOKIE_PLAIN_FILE, COOKIE_PLAIN_FILE + ".bak");
-    } catch {
-    }
-    return {
-      workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "",
-      authCookie: legacyCookie,
-      usagePanel: fileCfg.ui?.usage_panel ?? true,
-      pricePanel: fileCfg.ui?.price_panel ?? true,
-      focusModels: fileCfg.focus_models ?? [],
-      refreshIntervalMs: (fileCfg.refresh_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3)) * 1e3,
-      pricingIntervalMs: (fileCfg.pricing_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3 * 30)) * 1e3
-    };
-  }
-  return {
-    workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "",
-    authCookie: "",
-    usagePanel: fileCfg.ui?.usage_panel ?? true,
-    pricePanel: fileCfg.ui?.price_panel ?? true,
-    focusModels: fileCfg.focus_models ?? [],
-    refreshIntervalMs: (fileCfg.refresh_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3)) * 1e3,
-    pricingIntervalMs: (fileCfg.pricing_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3 * 30)) * 1e3
-  };
-}
-function saveConfig(patch) {
-  const fileCfg = readJsonFile(CONFIG_FILE) ?? {};
-  if (patch.workspace_id !== void 0) fileCfg.workspace_id = patch.workspace_id;
-  if (patch.cookie !== void 0) {
-    if (patch.cookie) {
-      mkdirSync2(CONFIG_DIR, {
-        recursive: true
-      });
-      writeFileSync2(COOKIE_ENC_FILE, encryptText(patch.cookie), "utf8");
-      delete fileCfg.cookie;
-      delete fileCfg.auth_cookie;
-      try {
-        if (existsSync2(COOKIE_PLAIN_FILE)) renameSync(COOKIE_PLAIN_FILE, COOKIE_PLAIN_FILE + ".bak");
-      } catch {
-      }
-    } else {
-      try {
-        if (existsSync2(COOKIE_ENC_FILE)) renameSync(COOKIE_ENC_FILE, COOKIE_ENC_FILE + ".bak");
-      } catch {
-      }
-    }
-  }
-  if (patch.ui !== void 0) {
-    fileCfg.ui = {
-      ...fileCfg.ui ?? {},
-      ...patch.ui
-    };
-  }
-  if (patch.focus_models !== void 0) fileCfg.focus_models = patch.focus_models;
-  if (patch.refresh_interval_sec !== void 0) fileCfg.refresh_interval_sec = patch.refresh_interval_sec;
-  if (patch.pricing_interval_sec !== void 0) fileCfg.pricing_interval_sec = patch.pricing_interval_sec;
-  try {
-    mkdirSync2(dirname2(CONFIG_FILE), {
-      recursive: true
-    });
-    writeFileSync2(CONFIG_FILE, JSON.stringify(fileCfg, null, 2), "utf8");
-  } catch {
-  }
-}
-var [configTick, setConfigTick] = createSignal(0);
-var [langCode, setLangCode] = createSignal(detectLang());
-var t = createT(() => langCode());
-var [sharedPricing, setSharedPricing] = createSignal(null);
-var pricingPollStarted = false;
-var pricingBootTimer = null;
-var pricingPollTimer = null;
-var pricingPollOwner = null;
-function kvTryGet(api, key) {
-  try {
-    return api.kv.get(key);
-  } catch {
-    return void 0;
-  }
-}
-function kvTrySet(api, key, val) {
-  try {
-    api.kv.set(key, val);
-  } catch {
-  }
-}
-var REQUEST_TIMEOUT = 1e4;
-async function fetchUsage(workspaceId, authCookie, signal) {
-  if (!workspaceId || !authCookie) return {
-    error: "not_configured"
-  };
-  try {
-    const res = await fetch("https://opencode.ai/_server", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-server-id": "c7389bd0e731f80f49593e5ee53835475f4e28594dd6bd83eb229bab753498cd",
-        "x-server-instance": "go-usage-tui",
-        "cookie": `auth=${authCookie}`,
-        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
-      },
-      body: JSON.stringify({
-        t: {
-          t: 9,
-          i: 0,
-          l: 1,
-          a: [{
-            t: 1,
-            s: workspaceId
-          }],
-          o: 0
-        },
-        f: 31,
-        m: []
-      }),
-      signal
-    });
-    const text = await res.text();
-    if (!res.ok) {
-      if (res.status === 302) return {
-        error: "cookie_expired"
-      };
-      return null;
-    }
-    if (text.includes("/auth/authorize") || text.includes("location")) {
-      return {
-        error: "cookie_expired"
-      };
-    }
-    const extract = (key) => {
-      const m = text.match(new RegExp(`${key}:[^}]*?\\{status:"[^"]*",resetInSec:(\\d+),usagePercent:([\\d.]+)`));
-      if (!m) return null;
-      return {
-        resetInSec: Number(m[1]),
-        usagePercent: Number(m[2])
-      };
-    };
-    const rollingUsage = extract("rollingUsage");
-    const weeklyUsage = extract("weeklyUsage");
-    const monthlyUsage = extract("monthlyUsage");
-    if (!rollingUsage || !weeklyUsage || !monthlyUsage) return null;
-    return {
-      rollingUsage,
-      weeklyUsage,
-      monthlyUsage
-    };
-  } catch {
-    return null;
-  }
-}
-var USAGE_DETAILS_ID = "ba154d05c4028a885b8c753f9def7e45d87eb982e65fa8b14254cbe636168914";
-async function fetchUsageBreakdown(workspaceId, authCookie, range, signal) {
-  if (!workspaceId || !authCookie) return null;
-  const args = {
-    t: {
-      t: 9,
-      i: 0,
-      l: 2,
-      a: [{
-        t: 1,
-        s: workspaceId
-      }, {
-        t: 1,
-        s: range
-      }],
-      o: 0
-    },
-    f: 31,
-    m: []
-  };
-  const ctrl = new AbortController();
-  const timeout = setTimeout(() => ctrl.abort(), 8e3);
-  const sig = signal ?? ctrl.signal;
-  try {
-    const res = await fetch("https://opencode.ai/_server", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-server-id": USAGE_DETAILS_ID,
-        "x-server-instance": "go-usage-tui",
-        "cookie": `auth=${authCookie}`,
-        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
-      },
-      body: JSON.stringify(args),
-      signal: sig
-    });
-    if (!res.ok) return null;
-    const text = await res.text();
-    const usageM = text.match(/usage:(\d+)/);
-    const limitM = text.match(/limit:(\d+)/);
-    const pctM = text.match(/usagePercent:([\d.]+)/);
-    const rows = [];
-    let pos = 0;
-    let guard = 0;
-    while (guard++ < 200) {
-      const s = text.indexOf('{model:"', pos);
-      if (s < 0) break;
-      const e = text.indexOf("}", s);
-      if (e < 0 || e - s > 600) break;
-      const block = text.slice(s, e + 1);
-      const nm = block.match(/model:"([^"]*)"/);
-      const name = block.match(/name:"([^"]*)"/)?.[1];
-      const cost = block.match(/cost:([\d.]+)/)?.[1];
-      const qc = block.match(/quotaCost:([\d.]+)/)?.[1];
-      const mul = block.match(/multiplier:([\d.]+)/)?.[1];
-      const est = block.match(/estimated:(!?\w+)/)?.[1];
-      const contrib = block.match(/contributionPercent:([\d.]+)/)?.[1];
-      if (nm && name != null && cost != null) {
-        rows.push({
-          model: nm[1],
-          name,
-          cost: Number(cost),
-          quotaCost: qc ? Number(qc) : 0,
-          multiplier: mul ? Number(mul) : 1,
-          estimated: est === "!0" || est === "true",
-          contributionPercent: contrib ? Number(contrib) : 0
-        });
-      }
-      pos = e + 1;
-    }
-    if (!usageM || !limitM || !pctM || rows.length === 0) return null;
-    return {
-      usage: Number(usageM[1]),
-      limit: Number(limitM[1]),
-      usagePercent: Number(pctM[1]),
-      rows
-    };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-function formatReset(sec) {
-  if (sec <= 0) return t("resetDone");
-  const d = Math.floor(sec / 86400);
-  const h = Math.floor(sec % 86400 / 3600);
-  const m = Math.floor(sec % 3600 / 60);
-  if (d > 0) return t("dayHour", {
-    d,
-    h
-  });
-  if (h > 0) return t("hourMin", {
-    h,
-    m
-  });
-  return t("minute", {
-    m
-  });
-}
-function progressBar(percent, width) {
-  const clamped = Math.max(0, Math.min(100, percent));
-  const filled = Math.round(clamped / 100 * width);
-  const empty = Math.max(0, width - filled);
-  return "\u2588".repeat(filled) + "\u2591".repeat(empty);
-}
-function visualWidth(s) {
-  let w = 0;
-  for (const c of s) {
-    const code = c.codePointAt(0) ?? 0;
-    w += code >= 4352 && code <= 4447 || code >= 11904 && code <= 42191 || code >= 44032 && code <= 55203 || code >= 63744 && code <= 64255 || code >= 65281 && code <= 65376 || code >= 65504 && code <= 65510 ? 2 : 1;
-  }
-  return w;
-}
-var SIDEBAR_MIN_COLS = 90;
-var [termCols, setTermCols] = createSignal(typeof process !== "undefined" && process.stdout?.columns || 100);
-try {
-  ;
-  process.stdout.on("resize", () => {
-    const c = process.stdout?.columns | 0;
-    if (c > 0) setTermCols(c);
-  });
-} catch {
-}
-var FALLBACK = {
-  primary: "#8B9DAF",
-  text: "#C5C5BB",
-  muted: "#7A7A72",
-  success: "#9CAF8B",
-  warning: "#C5B88D",
-  error: "#B08A8A",
-  border: "#6B6B63"
-};
-function hex(raw) {
-  if (typeof raw === "string" && raw.startsWith("#") && raw.length >= 7) return raw;
-  if (raw && typeof raw === "object" && typeof raw.r === "number") {
-    const r = Math.round(raw.r * 255), g = Math.round(raw.g * 255), b = Math.round(raw.b * 255);
-    return "#" + [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("");
-  }
-  return "";
-}
-function GoUsagePanel(props) {
-  const [usage, setUsage] = createSignal(null);
-  const [open, setOpen] = createSignal(true);
-  const [error, setError] = createSignal("");
-  const [configured, setConfigured] = createSignal(true);
-  const [lastUpdated, setLastUpdated] = createSignal("");
-  const [panelWidth, setPanelWidth] = createSignal(24);
-  const [cfg, setCfg] = createSignal(loadConfig());
-  const [detailRanges, setDetailRanges] = createSignal(/* @__PURE__ */ new Set());
-  const [modelUsage, setModelUsage] = createSignal({});
-  createEffect(() => {
-    void configTick();
-    setCfg(loadConfig());
-  });
-  let boxEl;
-  let abortController = null;
-  let timeoutId = null;
-  let isRefreshing = false;
-  let resizeTimeout = null;
-  function cleanupPendingRequest() {
-    if (timeoutId) {
-      clearTimeout(timeoutId);
-      timeoutId = null;
-    }
-    if (abortController) {
-      abortController.abort();
-      abortController = null;
-    }
-  }
-  async function refresh() {
-    if (isRefreshing) return;
-    const cfg2 = loadConfig();
-    if (!cfg2.workspaceId || !cfg2.authCookie) {
-      setConfigured(false);
-      setUsage(null);
-      setError("");
-      return;
-    }
-    setConfigured(true);
-    cleanupPendingRequest();
-    abortController = new AbortController();
-    const signal = abortController.signal;
-    timeoutId = setTimeout(() => abortController?.abort(), REQUEST_TIMEOUT);
-    isRefreshing = true;
-    try {
-      const u = await fetchUsage(cfg2.workspaceId, cfg2.authCookie, signal);
-      if (signal.aborted) return;
-      if (u === null) {
-        setError(t("queryFailed"));
-        return;
-      }
-      if (u.error === "cookie_expired") {
-        setError(t("cookieExpired"));
-        return;
-      }
-      if (u.error === "not_configured") {
-        setConfigured(false);
-        return;
-      }
-      setUsage(u);
-      setLastUpdated((/* @__PURE__ */ new Date()).toLocaleTimeString());
-      setError("");
-      detailRanges().forEach((r) => refreshModelUsage(r));
-    } catch {
-      setError(t("queryFailed"));
-    } finally {
-      if (timeoutId) {
-        clearTimeout(timeoutId);
-        timeoutId = null;
-      }
-      isRefreshing = false;
-    }
-  }
-  onMount(() => {
-    refresh();
-    const timer = setInterval(refresh, loadConfig().refreshIntervalMs);
-    timer.unref?.();
-    createEffect(() => {
-      void configTick();
-      refresh();
-    });
-    onCleanup(() => {
-      clearInterval(timer);
-      cleanupPendingRequest();
-      if (resizeTimeout) {
-        clearTimeout(resizeTimeout);
-        resizeTimeout = null;
-      }
-    });
-  });
-  const [pal, setPal] = createSignal({
-    ...FALLBACK
-  });
-  createEffect(() => {
-    const th = props.theme;
-    const p = {
-      ...FALLBACK
-    };
-    for (const k of Object.keys(FALLBACK)) {
-      const h = hex(th?.[k]);
-      if (h) p[k] = h;
-    }
-    setPal(p);
-  });
-  const colors = () => pal();
-  const barW = () => Math.max(4, Math.min(12, panelWidth() - 34));
-  const colorFor = (percent) => {
-    const c = colors();
-    if (percent >= WARN_THRESHOLD * 100) return c.error;
-    if (percent >= 50) return c.warning;
-    return c.success;
-  };
-  const fmtUsd = (v, d = 2) => `$${(v / 1e8).toFixed(d)}`;
-  const fmtPct = (v) => `${Math.round(v * 10) / 10}%`;
-  const padEnd = (s, w) => {
-    const cur = visualWidth(s);
-    return cur >= w ? s : s + " ".repeat(w - cur);
-  };
-  const padStart = (s, w) => {
-    const cur = visualWidth(s);
-    return cur >= w ? s : " ".repeat(w - cur) + s;
-  };
-  const abbrevName = (name, maxLen) => {
-    if (visualWidth(name) <= maxLen) return name;
-    let out = "";
-    let w = 0;
-    for (const c of name) {
-      const cw = visualWidth(c);
-      if (w + cw > maxLen - 1) break;
-      out += c;
-      w += cw;
-    }
-    return out + "\u2026";
-  };
-  async function refreshModelUsage(range) {
-    const cfg2 = loadConfig();
-    if (!cfg2.workspaceId || !cfg2.authCookie) return;
-    const data = await fetchUsageBreakdown(cfg2.workspaceId, cfg2.authCookie, range);
-    setModelUsage((prev) => ({
-      ...prev,
-      [range]: data
-    }));
-  }
-  function toggleDetail(range) {
-    setDetailRanges((prev) => {
-      const next = new Set(prev);
-      if (next.has(range)) next.delete(range);
-      else next.add(range);
-      return next;
-    });
-    if (modelUsage()[range] === void 0 || modelUsage()[range] === null) refreshModelUsage(range);
-  }
-  const renderModelUsageTable = (range) => {
-    const st = modelUsage()[range];
-    if (st === void 0) return [(() => {
-      var _el$ = _$createElement("text");
-      _$setProp(_el$, "selectable", false);
-      _$insert(_el$, () => t("loading"));
-      _$effect((_$p) => _$setProp(_el$, "fg", colors().muted, _$p));
-      return _el$;
-    })()];
-    if (st === null) return [(() => {
-      var _el$2 = _$createElement("text");
-      _$setProp(_el$2, "selectable", false);
-      _$insert(_el$2, () => t("queryFailed"));
-      _$effect((_$p) => _$setProp(_el$2, "fg", colors().muted, _$p));
-      return _el$2;
-    })()];
-    try {
-      const avail = Math.max(12, panelWidth() - 4);
-      const pctW = Math.max(visualWidth(t("usageColPct")), ...st.rows.map((r) => visualWidth(fmtPct(r.contributionPercent))));
-      const nameW = Math.max(4, avail - pctW - 1);
-      const labelW = Math.max(visualWidth(t("usageColCost")), visualWidth(t("usageColQuota")));
-      const lines = [(() => {
-        var _el$3 = _$createElement("text");
-        _$setProp(_el$3, "selectable", false);
-        _$insert(_el$3, () => padEnd(t("usageColModel"), nameW) + " " + padStart(t("usageColPct"), pctW));
-        _$effect((_$p) => _$setProp(_el$3, "fg", colors().muted, _$p));
-        return _el$3;
-      })()];
-      for (const r of st.rows) {
-        const pct = fmtPct(r.contributionPercent);
-        const cost = fmtUsd(r.cost, 4);
-        const quota = fmtUsd(r.multiplier > 0 ? st.limit / r.multiplier : 0);
-        lines.push((() => {
-          var _el$4 = _$createElement("text");
-          _$setProp(_el$4, "selectable", false);
-          _$insert(_el$4, () => padEnd(abbrevName(r.name, nameW), nameW) + " " + padStart(pct, pctW));
-          _$effect((_$p) => _$setProp(_el$4, "fg", colors().text, _$p));
-          return _el$4;
-        })(), (() => {
-          var _el$5 = _$createElement("text");
-          _$setProp(_el$5, "selectable", false);
-          _$insert(_el$5, () => "  " + padEnd(t("usageColCost"), labelW) + "  " + cost);
-          _$effect((_$p) => _$setProp(_el$5, "fg", colors().muted, _$p));
-          return _el$5;
-        })(), (() => {
-          var _el$6 = _$createElement("text");
-          _$setProp(_el$6, "selectable", false);
-          _$insert(_el$6, () => "  " + padEnd(t("usageColQuota"), labelW) + "  " + quota);
-          _$effect((_$p) => _$setProp(_el$6, "fg", colors().muted, _$p));
-          return _el$6;
-        })());
-      }
-      return lines;
-    } catch (e) {
-      return [(() => {
-        var _el$7 = _$createElement("text");
-        _$setProp(_el$7, "selectable", false);
-        _$insert(_el$7, () => `${t("queryFailed")} ${e}`);
-        _$effect((_$p) => _$setProp(_el$7, "fg", colors().error, _$p));
-        return _el$7;
-      })()];
-    }
-  };
-  const renderUsageBlock = (range, label, u) => {
-    const isOpen = detailRanges().has(range);
-    return [renderRow(label, u), (() => {
-      var _el$8 = _$createElement("text"), _el$9 = _$createElement("span"), _el$0 = _$createElement("span");
-      _$insertNode(_el$8, _el$9);
-      _$insertNode(_el$8, _el$0);
-      _$setProp(_el$8, "selectable", false);
-      _$setProp(_el$8, "onMouseUp", (e) => {
-        e.preventDefault();
-        toggleDetail(range);
-      });
-      _$insert(_el$9, () => isOpen ? t("hideDetails") : t("showDetails"));
-      _$insertNode(_el$0, _$createTextNode(` `));
-      _$effect((_p$) => {
-        var _v$ = {
-          fg: colors().muted
-        }, _v$2 = {
-          fg: colors().muted
-        };
-        _v$ !== _p$.e && (_p$.e = _$setProp(_el$9, "style", _v$, _p$.e));
-        _v$2 !== _p$.t && (_p$.t = _$setProp(_el$0, "style", _v$2, _p$.t));
-        return _p$;
-      }, {
-        e: void 0,
-        t: void 0
-      });
-      return _el$8;
-    })(), ...isOpen ? renderModelUsageTable(range) : []];
-  };
-  const renderRow = (label, u) => {
-    const labelW = visualWidth(label);
-    const pad = Math.max(0, 9 - labelW);
-    return (() => {
-      var _el$10 = _$createElement("text"), _el$11 = _$createElement("span"), _el$12 = _$createElement("span"), _el$13 = _$createElement("span"), _el$14 = _$createElement("span"), _el$16 = _$createElement("span"), _el$17 = _$createTextNode(`%`), _el$18 = _$createElement("span"), _el$19 = _$createTextNode(` `);
-      _$insertNode(_el$10, _el$11);
-      _$insertNode(_el$10, _el$12);
-      _$insertNode(_el$10, _el$13);
-      _$insertNode(_el$10, _el$14);
-      _$insertNode(_el$10, _el$16);
-      _$insertNode(_el$10, _el$18);
-      _$setProp(_el$10, "selectable", false);
-      _$insert(_el$11, label);
-      _$insert(_el$12, () => " ".repeat(pad + 1));
-      _$insert(_el$13, () => progressBar(u.usagePercent, barW()));
-      _$insertNode(_el$14, _$createTextNode(` `));
-      _$insertNode(_el$16, _el$17);
-      _$insert(_el$16, () => u.usagePercent, _el$17);
-      _$insertNode(_el$18, _el$19);
-      _$insert(_el$18, () => formatReset(u.resetInSec), null);
-      _$effect((_p$) => {
-        var _v$3 = {
-          fg: colors().text
-        }, _v$4 = {
-          fg: colorFor(u.usagePercent)
-        }, _v$5 = {
-          fg: colorFor(u.usagePercent)
-        }, _v$6 = {
-          fg: colors().muted
-        };
-        _v$3 !== _p$.e && (_p$.e = _$setProp(_el$11, "style", _v$3, _p$.e));
-        _v$4 !== _p$.t && (_p$.t = _$setProp(_el$13, "style", _v$4, _p$.t));
-        _v$5 !== _p$.a && (_p$.a = _$setProp(_el$16, "style", _v$5, _p$.a));
-        _v$6 !== _p$.o && (_p$.o = _$setProp(_el$18, "style", _v$6, _p$.o));
-        return _p$;
-      }, {
-        e: void 0,
-        t: void 0,
-        a: void 0,
-        o: void 0
-      });
-      return _el$10;
-    })();
-  };
-  const sep = () => "\u2500".repeat(Math.max(1, panelWidth() - 4));
-  return _$createComponent(Show, {
-    get when() {
-      return termCols() >= SIDEBAR_MIN_COLS;
-    },
-    get children() {
-      var _el$20 = _$createElement("box"), _el$21 = _$createElement("text"), _el$22 = _$createElement("span"), _el$23 = _$createElement("span"), _el$24 = _$createElement("b"), _el$25 = _$createElement("span"), _el$26 = _$createTextNode(` v`);
-      _$insertNode(_el$20, _el$21);
-      var _ref$ = boxEl;
-      typeof _ref$ === "function" ? _$use(_ref$, _el$20) : boxEl = _el$20;
-      _$setProp(_el$20, "border", true);
-      _$setProp(_el$20, "paddingLeft", 1);
-      _$setProp(_el$20, "paddingRight", 1);
-      _$setProp(_el$20, "flexDirection", "column");
-      _$setProp(_el$20, "gap", 0);
-      _$setProp(_el$20, "onSizeChange", () => {
-        if (resizeTimeout) clearTimeout(resizeTimeout);
-        resizeTimeout = setTimeout(() => {
-          if (!boxEl) return;
-          const w = Math.max(20, boxEl.width ?? 24);
-          if (w !== panelWidth()) setPanelWidth(w);
-        }, 100);
-      });
-      _$insertNode(_el$21, _el$22);
-      _$insertNode(_el$21, _el$23);
-      _$insertNode(_el$21, _el$25);
-      _$setProp(_el$21, "selectable", false);
-      _$setProp(_el$21, "onMouseUp", (e) => {
-        e.preventDefault();
-        setOpen((o) => !o);
-      });
-      _$insert(_el$22, () => open() ? "\u25BC " : "\u25B6 ");
-      _$insertNode(_el$23, _el$24);
-      _$insert(_el$24, () => t("panelTitle"));
-      _$insertNode(_el$25, _el$26);
-      _$insert(_el$25, VERSION, null);
-      _$insert(_el$21, _$createComponent(Show, {
-        get when() {
-          return _$memo(() => !!!open())() && usage();
-        },
-        get children() {
-          var _el$27 = _$createElement("span"), _el$28 = _$createTextNode(`  `), _el$29 = _$createTextNode(` `), _el$30 = _$createTextNode(`%`);
-          _$insertNode(_el$27, _el$28);
-          _$insertNode(_el$27, _el$29);
-          _$insertNode(_el$27, _el$30);
-          _$insert(_el$27, () => t("weeklyShort"), _el$29);
-          _$insert(_el$27, () => usage().weeklyUsage.usagePercent, _el$30);
-          _$effect((_$p) => _$setProp(_el$27, "style", {
-            fg: colorFor(usage().weeklyUsage.usagePercent)
-          }, _$p));
-          return _el$27;
-        }
-      }), null);
-      _$insert(_el$20, _$createComponent(Show, {
-        get when() {
-          return open();
-        },
-        get children() {
-          return [(() => {
-            var _el$31 = _$createElement("text");
-            _$setProp(_el$31, "selectable", false);
-            _$insert(_el$31, sep);
-            _$effect((_$p) => _$setProp(_el$31, "fg", colors().muted, _$p));
-            return _el$31;
-          })(), _$createComponent(Show, {
-            get when() {
-              return !configured();
-            },
-            get children() {
-              return [(() => {
-                var _el$32 = _$createElement("text");
-                _$setProp(_el$32, "selectable", false);
-                _$insert(_el$32, () => t("notConfigured"));
-                _$effect((_$p) => _$setProp(_el$32, "fg", colors().warning, _$p));
-                return _el$32;
-              })(), (() => {
-                var _el$33 = _$createElement("text");
-                _$setProp(_el$33, "selectable", false);
-                _$insert(_el$33, () => t("notConfiguredHint"));
-                _$effect((_$p) => _$setProp(_el$33, "fg", colors().muted, _$p));
-                return _el$33;
-              })()];
-            }
-          }), _$createComponent(Show, {
-            get when() {
-              return _$memo(() => !!configured())() && error();
-            },
-            get fallback() {
-              return _$createComponent(Show, {
-                get when() {
-                  return _$memo(() => !!configured())() && usage();
-                },
-                get fallback() {
-                  return _$createComponent(Show, {
-                    get when() {
-                      return configured();
-                    },
-                    get children() {
-                      var _el$40 = _$createElement("text");
-                      _$setProp(_el$40, "selectable", false);
-                      _$insert(_el$40, () => t("loading"));
-                      _$effect((_$p) => _$setProp(_el$40, "fg", colors().muted, _$p));
-                      return _el$40;
-                    }
-                  });
-                },
-                get children() {
-                  return [_$memo(() => renderUsageBlock("rolling", t("rowRolling"), usage().rollingUsage)), _$memo(() => renderUsageBlock("weekly", t("rowWeekly"), usage().weeklyUsage)), _$memo(() => renderUsageBlock("monthly", t("rowMonthly"), usage().monthlyUsage)), (() => {
-                    var _el$36 = _$createElement("text"), _el$37 = _$createElement("span"), _el$38 = _$createTextNode(` `), _el$39 = _$createElement("span");
-                    _$insertNode(_el$36, _el$37);
-                    _$insertNode(_el$36, _el$39);
-                    _$setProp(_el$36, "selectable", false);
-                    _$insertNode(_el$37, _el$38);
-                    _$insert(_el$37, () => t("updatedAt"), _el$38);
-                    _$insert(_el$39, lastUpdated);
-                    _$effect((_p$) => {
-                      var _v$1 = {
-                        fg: colors().muted
-                      }, _v$10 = {
-                        fg: colors().muted
-                      };
-                      _v$1 !== _p$.e && (_p$.e = _$setProp(_el$37, "style", _v$1, _p$.e));
-                      _v$10 !== _p$.t && (_p$.t = _$setProp(_el$39, "style", _v$10, _p$.t));
-                      return _p$;
-                    }, {
-                      e: void 0,
-                      t: void 0
-                    });
-                    return _el$36;
-                  })()];
-                }
-              });
-            },
-            get children() {
-              return [(() => {
-                var _el$34 = _$createElement("text");
-                _$setProp(_el$34, "selectable", false);
-                _$insert(_el$34, error);
-                _$effect((_$p) => _$setProp(_el$34, "fg", colors().error, _$p));
-                return _el$34;
-              })(), (() => {
-                var _el$35 = _$createElement("text");
-                _$setProp(_el$35, "selectable", false);
-                _$insert(_el$35, () => t("reconfigureHint"));
-                _$effect((_$p) => _$setProp(_el$35, "fg", colors().muted, _$p));
-                return _el$35;
-              })()];
-            }
-          })];
-        }
-      }), null);
-      _$effect((_p$) => {
-        var _v$7 = colors().border, _v$8 = {
-          fg: colors().muted
-        }, _v$9 = {
-          fg: colors().primary
-        }, _v$0 = {
-          fg: colors().muted
-        };
-        _v$7 !== _p$.e && (_p$.e = _$setProp(_el$20, "borderColor", _v$7, _p$.e));
-        _v$8 !== _p$.t && (_p$.t = _$setProp(_el$22, "style", _v$8, _p$.t));
-        _v$9 !== _p$.a && (_p$.a = _$setProp(_el$23, "style", _v$9, _p$.a));
-        _v$0 !== _p$.o && (_p$.o = _$setProp(_el$25, "style", _v$0, _p$.o));
-        return _p$;
-      }, {
-        e: void 0,
-        t: void 0,
-        a: void 0,
-        o: void 0
-      });
-      return _el$20;
-    }
-  });
-}
+// src/panels/PricePanel.tsx
 function PricePanel(props) {
-  const [open, setOpen] = createSignal(true);
-  const [pricingStore, setPricingStore] = createSignal(null);
-  const [priceError, setPriceError] = createSignal("");
-  const [priceLoading, setPriceLoading] = createSignal(false);
-  const [panelWidth, setPanelWidth] = createSignal(24);
-  const [renderTick, setRenderTick] = createSignal(0);
-  const [listReady, setListReady] = createSignal(false);
-  createEffect(() => {
+  const [open, setOpen] = createSignal4(true);
+  const [pricingStore, setPricingStore] = createSignal4(null);
+  const [priceError, setPriceError] = createSignal4("");
+  const [priceLoading, setPriceLoading] = createSignal4(false);
+  const [renderTick, setRenderTick] = createSignal4(0);
+  const [listReady, setListReady] = createSignal4(false);
+  createEffect3(() => {
     const p = sharedPricing();
     if (p && p.models.length > 0) {
       const id = setTimeout(() => setListReady(true), 150);
-      onCleanup(() => clearTimeout(id));
+      onCleanup3(() => clearTimeout(id));
     } else {
       setListReady(false);
     }
   });
-  createEffect(() => {
+  createEffect3(() => {
     if (!(listReady() && sharedPricing())) return;
     const t1 = setTimeout(() => setRenderTick((v) => v + 1), 250);
     const t2 = setTimeout(() => setRenderTick((v) => v + 1), 600);
     const t3 = setTimeout(() => setRenderTick((v) => v + 1), 1e3);
-    onCleanup(() => {
+    onCleanup3(() => {
       clearTimeout(t1);
       clearTimeout(t2);
       clearTimeout(t3);
     });
   });
-  const [changedModels, setChangedModels] = createSignal(/* @__PURE__ */ new Map());
-  const [expandedId, setExpandedId] = createSignal(null);
-  const [cfg, setCfg] = createSignal(loadConfig());
-  createEffect(() => {
+  const [changedModels, setChangedModels] = createSignal4(/* @__PURE__ */ new Map());
+  const [expandedId, setExpandedId] = createSignal4(null);
+  const [cfg, setCfg] = createSignal4(loadConfig());
+  createEffect3(() => {
     void configTick();
     setCfg(loadConfig());
   });
-  let boxEl;
+  const {
+    boxRef,
+    panelWidth,
+    onSizeChange,
+    syncPanelWidth
+  } = usePanelBox(() => setRenderTick((v) => v + 1));
+  const colors = useThemeColors(props.theme);
   let priceController = null;
   let widthSyncTimer = null;
-  let resizeTimeout = null;
-  onMount(() => {
+  onMount2(() => {
     let tries = 0;
     const syncWidth = () => {
       tries++;
-      if (boxEl && typeof boxEl.width === "number" && boxEl.width > 0) {
-        setPanelWidth(Math.max(20, boxEl.width));
+      if (syncPanelWidth()) {
         setRenderTick((v) => v + 1);
         widthSyncTimer = setTimeout(() => setRenderTick((v) => v + 1), 150);
         return;
@@ -1412,38 +1479,46 @@ function PricePanel(props) {
     };
     widthSyncTimer = setTimeout(syncWidth, 30);
     const pollOwnerToken = {};
-    if (!pricingPollStarted) {
-      pricingPollStarted = true;
-      pricingPollOwner = pollOwnerToken;
-      pricingBootTimer = setTimeout(() => {
+    if (claimPricingPoll(pollOwnerToken)) {
+      setPricingBootTimer(setTimeout(() => {
         const store = loadPricingStore();
         if (store.current.models.length > 0) {
           setSharedPricing(store.current);
           setPricingStore(store);
         }
         refreshPricing();
-        pricingPollTimer = setInterval(() => refreshPricing(), loadConfig().pricingIntervalMs);
-        pricingPollTimer.unref?.();
-      }, 2e3);
+        createEffect3(() => {
+          void configTick();
+          let cancelled = false;
+          let failures = 0;
+          const schedule = async () => {
+            const ok = await untrack(() => refreshPricing());
+            if (cancelled) return;
+            failures = ok ? 0 : failures + 1;
+            const base = loadConfig().pricingIntervalMs;
+            const delay = failures >= 3 ? Math.min(base * 5, 6e5) : base;
+            setPricingPollTimer(setTimeout(schedule, delay));
+            getPricingPollTimer()?.unref?.();
+          };
+          schedule();
+          onCleanup3(() => {
+            cancelled = true;
+            const tm = getPricingPollTimer();
+            if (tm) {
+              clearTimeout(tm);
+              setPricingPollTimer(null);
+            }
+          });
+        });
+      }, 2e3));
     }
-    onCleanup(() => {
+    onCleanup3(() => {
       if (widthSyncTimer) clearTimeout(widthSyncTimer);
-      if (pricingPollOwner === pollOwnerToken) {
-        if (pricingBootTimer) {
-          clearTimeout(pricingBootTimer);
-          pricingBootTimer = null;
-        }
-        if (pricingPollTimer) {
-          clearInterval(pricingPollTimer);
-          pricingPollTimer = null;
-        }
-        pricingPollOwner = null;
-        pricingPollStarted = false;
-      }
+      releasePricingPoll(pollOwnerToken);
     });
   });
   async function refreshPricing() {
-    if (priceLoading()) return;
+    if (priceLoading()) return false;
     setPriceLoading(true);
     setPriceError("");
     priceController?.abort();
@@ -1481,8 +1556,10 @@ function PricePanel(props) {
       } else {
         setChangedModels(/* @__PURE__ */ new Map());
       }
-    } catch {
-      setPriceError(t("priceError"));
+      return true;
+    } catch (e) {
+      setPriceError(e instanceof PricingError && e.kind === "format" ? t("priceErrorFormat") : t("priceError"));
+      return false;
     } finally {
       setPriceLoading(false);
       priceController = null;
@@ -1507,7 +1584,7 @@ function PricePanel(props) {
   }
   function justify(label, value) {
     void renderTick();
-    const outer = boxEl && typeof boxEl.width === "number" && boxEl.width > 0 ? boxEl.width : panelWidth();
+    const outer = panelWidth();
     const gauge = Math.max(10, outer - 4);
     const used = visualWidth(label) + visualWidth(value);
     const gap = Math.max(1, gauge - used);
@@ -1521,18 +1598,18 @@ function PricePanel(props) {
     const fg = cats?.has("added") ? colors().success : cats?.has("pricing") ? colors().primary : cats?.has("limits") ? colors().warning : colors().text;
     const ind = expanded ? " \u25BE" : " \u25B8";
     const row = (() => {
-      var _el$41 = _$createElement("text");
-      _$setProp(_el$41, "fg", fg);
-      _$setProp(_el$41, "selectable", false);
-      _$setProp(_el$41, "onMouseUp", (e) => {
+      var _el$ = _$createElement2("text");
+      _$setProp2(_el$, "fg", fg);
+      _$setProp2(_el$, "selectable", false);
+      _$setProp2(_el$, "onMouseUp", (e) => {
         e.preventDefault();
         setExpandedId(expanded ? null : m.id);
       });
-      _$insert(_el$41, () => justify(name, req + ind));
-      return _el$41;
+      _$insert2(_el$, () => justify(name, req + ind));
+      return _el$;
     })();
     if (!expanded) return row;
-    return [row, _$memo(() => renderPriceDetail(m))];
+    return [row, _$memo2(() => renderPriceDetail(m))];
   }
   function renderPriceDetail(m) {
     const prev = pricingStore()?.previous?.models.find((x) => x.id === m.id);
@@ -1550,22 +1627,22 @@ function PricePanel(props) {
       tiers.forEach((v, ti) => {
         const isLastTier = ti === tiers.length - 1;
         lines.push((() => {
-          var _el$42 = _$createElement("text");
-          _$setProp(_el$42, "selectable", false);
-          _$insert(_el$42, () => `  \u251C ${t("priceTier")}: ${v.label}`);
-          _$effect((_$p) => _$setProp(_el$42, "fg", colors().muted, _$p));
-          return _el$42;
+          var _el$2 = _$createElement2("text");
+          _$setProp2(_el$2, "selectable", false);
+          _$insert2(_el$2, () => `  \u251C ${t("priceTier")}: ${v.label}`);
+          _$effect2((_$p) => _$setProp2(_el$2, "fg", colors().muted, _$p));
+          return _el$2;
         })());
         const inner = isLastTier ? " " : "\u2502";
         const prevV = prevVariants?.find((p) => p.label === v.label) ?? prevVariants?.[ti];
         const fields = [[t("priceInput"), fmt(v.pricing.input, prevV?.pricing.input)], [t("priceOutput"), fmt(v.pricing.output, prevV?.pricing.output)], [t("priceCacheRead"), fmt(v.pricing.cachedRead, prevV?.pricing.cachedRead)], [t("priceCacheWrite"), fmt(v.pricing.cachedWrite, prevV?.pricing.cachedWrite)]];
         for (const [fl, fv] of fields) {
           lines.push((() => {
-            var _el$43 = _$createElement("text");
-            _$setProp(_el$43, "selectable", false);
-            _$insert(_el$43, () => pad13(`  ${inner} ${fl}:`) + fv);
-            _$effect((_$p) => _$setProp(_el$43, "fg", colors().muted, _$p));
-            return _el$43;
+            var _el$3 = _$createElement2("text");
+            _$setProp2(_el$3, "selectable", false);
+            _$insert2(_el$3, () => pad13(`  ${inner} ${fl}:`) + fv);
+            _$effect2((_$p) => _$setProp2(_el$3, "fg", colors().muted, _$p));
+            return _el$3;
           })());
         }
       });
@@ -1574,11 +1651,11 @@ function PricePanel(props) {
       const fields = [[t("priceInput"), fmt(v.pricing.input, prev?.pricing.input)], [t("priceOutput"), fmt(v.pricing.output, prev?.pricing.output)], [t("priceCacheRead"), fmt(v.pricing.cachedRead, prev?.pricing.cachedRead)], [t("priceCacheWrite"), fmt(v.pricing.cachedWrite, prev?.pricing.cachedWrite)]];
       for (const [fl, fv] of fields) {
         lines.push((() => {
-          var _el$44 = _$createElement("text");
-          _$setProp(_el$44, "selectable", false);
-          _$insert(_el$44, () => pad13(`  \u251C ${fl}:`) + fv);
-          _$effect((_$p) => _$setProp(_el$44, "fg", colors().muted, _$p));
-          return _el$44;
+          var _el$4 = _$createElement2("text");
+          _$setProp2(_el$4, "selectable", false);
+          _$insert2(_el$4, () => pad13(`  \u251C ${fl}:`) + fv);
+          _$effect2((_$p) => _$setProp2(_el$4, "fg", colors().muted, _$p));
+          return _el$4;
         })());
       }
     }
@@ -1586,186 +1663,160 @@ function PricePanel(props) {
     const limitFields = [[t("priceReq5h"), fmtFull(m.limits.fiveHour)], [t("priceReqWeek"), fmtFull(m.limits.weekly)], [t("priceReqMonth"), fmtFull(m.limits.monthly)]];
     for (const [fl, fv] of limitFields) {
       lines.push((() => {
-        var _el$45 = _$createElement("text");
-        _$setProp(_el$45, "selectable", false);
-        _$insert(_el$45, () => pad13(`  \u251C ${fl}:`) + fv);
-        _$effect((_$p) => _$setProp(_el$45, "fg", colors().muted, _$p));
-        return _el$45;
+        var _el$5 = _$createElement2("text");
+        _$setProp2(_el$5, "selectable", false);
+        _$insert2(_el$5, () => pad13(`  \u251C ${fl}:`) + fv);
+        _$effect2((_$p) => _$setProp2(_el$5, "fg", colors().muted, _$p));
+        return _el$5;
       })());
     }
     const meta = [[t("priceSdk"), m.sdk || "-"], [t("priceRetention"), m.retention || "-"], [t("priceTraining"), m.training || "-"]];
     meta.forEach(([ml, mv], i) => {
       const conn = i < meta.length - 1 ? "\u251C" : "\u2514";
       lines.push((() => {
-        var _el$46 = _$createElement("text");
-        _$setProp(_el$46, "selectable", false);
-        _$insert(_el$46, () => pad13(`  ${conn} ${ml}:`) + mv);
-        _$effect((_$p) => _$setProp(_el$46, "fg", colors().muted, _$p));
-        return _el$46;
+        var _el$6 = _$createElement2("text");
+        _$setProp2(_el$6, "selectable", false);
+        _$insert2(_el$6, () => pad13(`  ${conn} ${ml}:`) + mv);
+        _$effect2((_$p) => _$setProp2(_el$6, "fg", colors().muted, _$p));
+        return _el$6;
       })());
     });
     return lines;
   }
-  const [pal, setPal] = createSignal({
-    ...FALLBACK
-  });
-  createEffect(() => {
-    const th = props.theme;
-    const p = {
-      ...FALLBACK
-    };
-    for (const k of Object.keys(FALLBACK)) {
-      const h = hex(th?.[k]);
-      if (h) p[k] = h;
-    }
-    setPal(p);
-  });
-  const colors = () => pal();
   const sep = () => {
     void renderTick();
-    const outer = boxEl && typeof boxEl.width === "number" && boxEl.width > 0 ? boxEl.width : panelWidth();
+    const outer = panelWidth();
     return "\u2500".repeat(Math.max(1, outer - 4));
   };
-  return _$createComponent(Show, {
+  return _$createComponent2(Show2, {
     get when() {
       return termCols() >= SIDEBAR_MIN_COLS;
     },
     get children() {
-      var _el$47 = _$createElement("box"), _el$48 = _$createElement("text"), _el$49 = _$createElement("span"), _el$50 = _$createElement("span"), _el$51 = _$createElement("b"), _el$55 = _$createElement("span");
-      _$insertNode(_el$47, _el$48);
-      var _ref$2 = boxEl;
-      typeof _ref$2 === "function" ? _$use(_ref$2, _el$47) : boxEl = _el$47;
-      _$setProp(_el$47, "border", true);
-      _$setProp(_el$47, "paddingLeft", 1);
-      _$setProp(_el$47, "paddingRight", 1);
-      _$setProp(_el$47, "flexDirection", "column");
-      _$setProp(_el$47, "gap", 0);
-      _$setProp(_el$47, "onSizeChange", () => {
-        if (resizeTimeout) clearTimeout(resizeTimeout);
-        resizeTimeout = setTimeout(() => {
-          if (!boxEl) return;
-          const w = Math.max(20, boxEl.width ?? 24);
-          if (w !== panelWidth()) {
-            setPanelWidth(w);
-            setRenderTick((v) => v + 1);
-          }
-        }, 100);
-      });
-      _$insertNode(_el$48, _el$49);
-      _$insertNode(_el$48, _el$50);
-      _$insertNode(_el$48, _el$55);
-      _$setProp(_el$48, "selectable", false);
-      _$setProp(_el$48, "onMouseUp", () => setOpen((o) => !o));
-      _$insert(_el$49, () => open() ? "\u25BC " : "\u25B6 ");
-      _$insertNode(_el$50, _el$51);
-      _$insert(_el$51, () => t("priceTitle"));
-      _$insert(_el$48, _$createComponent(Show, {
+      var _el$7 = _$createElement2("box"), _el$8 = _$createElement2("text"), _el$9 = _$createElement2("span"), _el$0 = _$createElement2("span"), _el$1 = _$createElement2("b"), _el$13 = _$createElement2("span");
+      _$insertNode2(_el$7, _el$8);
+      _$use2(boxRef, _el$7);
+      _$setProp2(_el$7, "border", true);
+      _$setProp2(_el$7, "paddingLeft", 1);
+      _$setProp2(_el$7, "paddingRight", 1);
+      _$setProp2(_el$7, "flexDirection", "column");
+      _$setProp2(_el$7, "gap", 0);
+      _$setProp2(_el$7, "onSizeChange", onSizeChange);
+      _$insertNode2(_el$8, _el$9);
+      _$insertNode2(_el$8, _el$0);
+      _$insertNode2(_el$8, _el$13);
+      _$setProp2(_el$8, "selectable", false);
+      _$setProp2(_el$8, "onMouseUp", () => setOpen((o) => !o));
+      _$insert2(_el$9, () => open() ? "\u25BC " : "\u25B6 ");
+      _$insertNode2(_el$0, _el$1);
+      _$insert2(_el$1, () => t("priceTitle"));
+      _$insert2(_el$8, _$createComponent2(Show2, {
         get when() {
           return sharedPricing();
         },
         get children() {
-          var _el$52 = _$createElement("span"), _el$53 = _$createTextNode(` (`), _el$54 = _$createTextNode(`)`);
-          _$insertNode(_el$52, _el$53);
-          _$insertNode(_el$52, _el$54);
-          _$insert(_el$52, () => sharedPricing().models.length, _el$54);
-          _$effect((_$p) => _$setProp(_el$52, "style", {
+          var _el$10 = _$createElement2("span"), _el$11 = _$createTextNode2(` (`), _el$12 = _$createTextNode2(`)`);
+          _$insertNode2(_el$10, _el$11);
+          _$insertNode2(_el$10, _el$12);
+          _$insert2(_el$10, () => sharedPricing().models.length, _el$12);
+          _$effect2((_$p) => _$setProp2(_el$10, "style", {
             fg: colors().muted
           }, _$p));
-          return _el$52;
+          return _el$10;
         }
-      }), _el$55);
-      _$insert(_el$55, () => sep().slice(visualWidth((open() ? "\u25BC " : "\u25B6 ") + t("priceTitle") + (sharedPricing() ? ` (${sharedPricing().models.length})` : ""))));
-      _$insert(_el$47, _$createComponent(Show, {
+      }), _el$13);
+      _$insert2(_el$13, () => sep().slice(visualWidth((open() ? "\u25BC " : "\u25B6 ") + t("priceTitle") + (sharedPricing() ? ` (${sharedPricing().models.length})` : ""))));
+      _$insert2(_el$7, _$createComponent2(Show2, {
         get when() {
           return open();
         },
         get children() {
           return [(() => {
-            var _el$56 = _$createElement("text");
-            _$setProp(_el$56, "selectable", false);
-            _$insert(_el$56, () => justify(t("priceModelCol"), t("priceReqs")));
-            _$effect((_$p) => _$setProp(_el$56, "fg", colors().muted, _$p));
-            return _el$56;
+            var _el$14 = _$createElement2("text");
+            _$setProp2(_el$14, "selectable", false);
+            _$insert2(_el$14, () => justify(t("priceModelCol"), t("priceReqs")));
+            _$effect2((_$p) => _$setProp2(_el$14, "fg", colors().muted, _$p));
+            return _el$14;
           })(), (() => {
-            var _el$57 = _$createElement("text");
-            _$setProp(_el$57, "selectable", false);
-            _$insert(_el$57, sep);
-            _$effect((_$p) => _$setProp(_el$57, "fg", colors().muted, _$p));
-            return _el$57;
-          })(), _$createComponent(Show, {
+            var _el$15 = _$createElement2("text");
+            _$setProp2(_el$15, "selectable", false);
+            _$insert2(_el$15, sep);
+            _$effect2((_$p) => _$setProp2(_el$15, "fg", colors().muted, _$p));
+            return _el$15;
+          })(), _$createComponent2(Show2, {
             get when() {
               return priceLoading() || !sharedPricing();
             },
             get fallback() {
-              return _$createComponent(Show, {
+              return _$createComponent2(Show2, {
                 get when() {
                   return sharedPricing();
                 },
                 get fallback() {
                   return (() => {
-                    var _el$64 = _$createElement("text");
-                    _$setProp(_el$64, "selectable", false);
-                    _$insert(_el$64, () => t("priceLoading"));
-                    _$effect((_$p) => _$setProp(_el$64, "fg", colors().muted, _$p));
-                    return _el$64;
+                    var _el$22 = _$createElement2("text");
+                    _$setProp2(_el$22, "selectable", false);
+                    _$insert2(_el$22, () => t("priceLoading"));
+                    _$effect2((_$p) => _$setProp2(_el$22, "fg", colors().muted, _$p));
+                    return _el$22;
                   })();
                 },
                 get children() {
-                  return [_$memo(() => _$memo(() => !!listReady())() ? sharedPricing().models.filter((m) => {
+                  return [_$memo2(() => _$memo2(() => !!listReady())() ? sharedPricing().models.filter((m) => {
                     return cfg().focusModels.length === 0 || cfg().focusModels.includes(m.id);
                   }).map((m) => renderLimitRow(m)) : null), (() => {
-                    var _el$59 = _$createElement("text");
-                    _$setProp(_el$59, "selectable", false);
-                    _$insert(_el$59, () => justify(t("priceUpdated"), new Date(sharedPricing().fetchTime).toLocaleTimeString()));
-                    _$effect((_$p) => _$setProp(_el$59, "fg", colors().muted, _$p));
-                    return _el$59;
-                  })(), _$createComponent(Show, {
+                    var _el$17 = _$createElement2("text");
+                    _$setProp2(_el$17, "selectable", false);
+                    _$insert2(_el$17, () => justify(t("priceUpdated"), new Date(sharedPricing().fetchTime).toLocaleTimeString()));
+                    _$effect2((_$p) => _$setProp2(_el$17, "fg", colors().muted, _$p));
+                    return _el$17;
+                  })(), _$createComponent2(Show2, {
                     get when() {
-                      return _$memo(() => !!pricingStore())() && pricingStore().history.length > 0;
+                      return _$memo2(() => !!pricingStore())() && pricingStore().history.length > 0;
                     },
                     get children() {
-                      var _el$60 = _$createElement("text");
-                      _$setProp(_el$60, "selectable", false);
-                      _$insert(_el$60, () => t("priceChangesSummary", {
+                      var _el$18 = _$createElement2("text");
+                      _$setProp2(_el$18, "selectable", false);
+                      _$insert2(_el$18, () => t("priceChangesSummary", {
                         t: pricingStore().history[0].summary.total,
                         a: pricingStore().history[0].summary.added,
                         r: pricingStore().history[0].summary.removed,
                         l: pricingStore().history[0].summary.limitChanges
                       }));
-                      _$effect((_$p) => _$setProp(_el$60, "fg", colors().warning, _$p));
-                      return _el$60;
+                      _$effect2((_$p) => _$setProp2(_el$18, "fg", colors().warning, _$p));
+                      return _el$18;
                     }
-                  }), _$createComponent(Show, {
+                  }), _$createComponent2(Show2, {
                     get when() {
                       return changedModels().size > 0;
                     },
                     get children() {
-                      var _el$61 = _$createElement("text");
-                      _$insertNode(_el$61, _$createTextNode(`\u7EFF=\u65B0\u589E \u84DD=\u4EF7\u683C \u6A59=\u9650\u989D\xB7\u70B9\u51FB\u5C55\u5F00`));
-                      _$setProp(_el$61, "selectable", false);
-                      _$effect((_$p) => _$setProp(_el$61, "fg", colors().muted, _$p));
-                      return _el$61;
+                      var _el$19 = _$createElement2("text");
+                      _$insertNode2(_el$19, _$createTextNode2(`\u7EFF=\u65B0\u589E \u84DD=\u4EF7\u683C \u6A59=\u9650\u989D\xB7\u70B9\u51FB\u5C55\u5F00`));
+                      _$setProp2(_el$19, "selectable", false);
+                      _$effect2((_$p) => _$setProp2(_el$19, "fg", colors().muted, _$p));
+                      return _el$19;
                     }
-                  }), _$createComponent(Show, {
+                  }), _$createComponent2(Show2, {
                     get when() {
-                      return _$memo(() => !!(pricingStore() && pricingStore().history.length > 0))() && pricingStore().history[0].summary.total > 0;
+                      return _$memo2(() => !!(pricingStore() && pricingStore().history.length > 0))() && pricingStore().history[0].summary.total > 0;
                     },
                     get children() {
                       return [(() => {
-                        var _el$63 = _$createElement("text");
-                        _$setProp(_el$63, "selectable", false);
-                        _$insert(_el$63, () => `${t("changelogTitle")} (${new Date(pricingStore().history[0].fetchTime).toLocaleTimeString()})`);
-                        _$effect((_$p) => _$setProp(_el$63, "fg", colors().muted, _$p));
-                        return _el$63;
-                      })(), _$memo(() => pricingStore().history[0].changes.slice(0, 12).map((c) => {
+                        var _el$21 = _$createElement2("text");
+                        _$setProp2(_el$21, "selectable", false);
+                        _$insert2(_el$21, () => `${t("changelogTitle")} (${new Date(pricingStore().history[0].fetchTime).toLocaleTimeString()})`);
+                        _$effect2((_$p) => _$setProp2(_el$21, "fg", colors().muted, _$p));
+                        return _el$21;
+                      })(), _$memo2(() => pricingStore().history[0].changes.slice(0, 12).map((c) => {
                         const label = c.type === "added" ? t("typeAdded") : c.type === "removed" ? t("typeRemoved") : c.type === "pricing" ? t("typePricing") : t("typeLimits");
                         const fg = c.type === "added" ? colors().success : c.type === "removed" ? colors().error : c.type === "pricing" ? colors().primary : colors().warning;
                         return (() => {
-                          var _el$65 = _$createElement("text");
-                          _$setProp(_el$65, "fg", fg);
-                          _$setProp(_el$65, "selectable", false);
-                          _$insert(_el$65, () => `  ${label} ${abbreviateName(c.modelName, 20)}`);
-                          return _el$65;
+                          var _el$23 = _$createElement2("text");
+                          _$setProp2(_el$23, "fg", fg);
+                          _$setProp2(_el$23, "selectable", false);
+                          _$insert2(_el$23, () => `  ${label} ${abbreviateName(c.modelName, 20)}`);
+                          return _el$23;
                         })();
                       }))];
                     }
@@ -1774,27 +1825,27 @@ function PricePanel(props) {
               });
             },
             get children() {
-              var _el$58 = _$createElement("text");
-              _$setProp(_el$58, "selectable", false);
-              _$insert(_el$58, () => t("priceLoading"));
-              _$effect((_$p) => _$setProp(_el$58, "fg", colors().muted, _$p));
-              return _el$58;
+              var _el$16 = _$createElement2("text");
+              _$setProp2(_el$16, "selectable", false);
+              _$insert2(_el$16, () => t("priceLoading"));
+              _$effect2((_$p) => _$setProp2(_el$16, "fg", colors().muted, _$p));
+              return _el$16;
             }
           })];
         }
       }), null);
-      _$effect((_p$) => {
-        var _v$11 = colors().border, _v$12 = {
+      _$effect2((_p$) => {
+        var _v$ = colors().border, _v$2 = {
           fg: colors().muted
-        }, _v$13 = {
+        }, _v$3 = {
           fg: colors().primary
-        }, _v$14 = {
+        }, _v$4 = {
           fg: colors().muted
         };
-        _v$11 !== _p$.e && (_p$.e = _$setProp(_el$47, "borderColor", _v$11, _p$.e));
-        _v$12 !== _p$.t && (_p$.t = _$setProp(_el$49, "style", _v$12, _p$.t));
-        _v$13 !== _p$.a && (_p$.a = _$setProp(_el$50, "style", _v$13, _p$.a));
-        _v$14 !== _p$.o && (_p$.o = _$setProp(_el$55, "style", _v$14, _p$.o));
+        _v$ !== _p$.e && (_p$.e = _$setProp2(_el$7, "borderColor", _v$, _p$.e));
+        _v$2 !== _p$.t && (_p$.t = _$setProp2(_el$9, "style", _v$2, _p$.t));
+        _v$3 !== _p$.a && (_p$.a = _$setProp2(_el$0, "style", _v$3, _p$.a));
+        _v$4 !== _p$.o && (_p$.o = _$setProp2(_el$13, "style", _v$4, _p$.o));
         return _p$;
       }, {
         e: void 0,
@@ -1802,50 +1853,28 @@ function PricePanel(props) {
         a: void 0,
         o: void 0
       });
-      return _el$47;
+      return _el$7;
     }
   });
 }
-function createSidebarSlot(api) {
-  return {
-    order: 60,
-    slots: {
-      sidebar_content(ctx, _input) {
-        return _$createComponent(GoUsagePanel, {
-          get theme() {
-            return ctx.theme.current;
-          },
-          api
-        });
-      }
-    }
-  };
-}
-function createPricingSlot(api) {
-  return {
-    order: 61,
-    slots: {
-      sidebar_content(ctx, _input) {
-        return _$createComponent(PricePanel, {
-          get theme() {
-            return ctx.theme.current;
-          },
-          api
-        });
-      }
-    }
-  };
-}
+
+// src/ui/dialogs.tsx
+import { createTextNode as _$createTextNode3 } from "@opentui/solid";
+import { insertNode as _$insertNode3 } from "@opentui/solid";
+import { insert as _$insert3 } from "@opentui/solid";
+import { setProp as _$setProp3 } from "@opentui/solid";
+import { createElement as _$createElement3 } from "@opentui/solid";
+import { createComponent as _$createComponent3 } from "@opentui/solid";
 function runConfigDialog(api, dialog) {
-  dialog?.replace(() => _$createComponent(api.ui.DialogPrompt, {
+  dialog?.replace(() => _$createComponent3(api.ui.DialogPrompt, {
     get title() {
       return t("wsPromptTitle");
     },
     description: () => (() => {
-      var _el$66 = _$createElement("text");
-      _$setProp(_el$66, "selectable", false);
-      _$insert(_el$66, () => t("wsPromptDesc"));
-      return _el$66;
+      var _el$ = _$createElement3("text");
+      _$setProp3(_el$, "selectable", false);
+      _$insert3(_el$, () => t("wsPromptDesc"));
+      return _el$;
     })(),
     get placeholder() {
       return t("wsPlaceholder");
@@ -1859,15 +1888,15 @@ function runConfigDialog(api, dialog) {
       saveConfig({
         workspace_id: wsId
       });
-      dialog?.replace(() => _$createComponent(api.ui.DialogPrompt, {
+      dialog?.replace(() => _$createComponent3(api.ui.DialogPrompt, {
         get title() {
           return t("cookiePromptTitle");
         },
         description: () => (() => {
-          var _el$67 = _$createElement("text");
-          _$setProp(_el$67, "selectable", false);
-          _$insert(_el$67, () => t("cookiePromptDesc"));
-          return _el$67;
+          var _el$2 = _$createElement3("text");
+          _$setProp3(_el$2, "selectable", false);
+          _$insert3(_el$2, () => t("cookiePromptDesc"));
+          return _el$2;
         })(),
         get placeholder() {
           return t("cookiePlaceholder");
@@ -1895,7 +1924,7 @@ function runConfigDialog(api, dialog) {
   }));
 }
 function runLangDialog(api, dialog) {
-  dialog?.replace(() => _$createComponent(api.ui.DialogSelect, {
+  dialog?.replace(() => _$createComponent3(api.ui.DialogSelect, {
     get title() {
       return t("langTitle");
     },
@@ -1936,7 +1965,7 @@ function runSettingsDialog(api, dialog) {
       title: `${t("settingsRefreshPricing")} (${Math.round(cfg.pricingIntervalMs / 1e3)}s)`,
       value: "refresh-pricing"
     }];
-    dialog2?.replace(() => _$createComponent(api.ui.DialogSelect, {
+    dialog2?.replace(() => _$createComponent3(api.ui.DialogSelect, {
       get title() {
         return t("settingsTitle");
       },
@@ -1963,7 +1992,7 @@ function runSettingsDialog(api, dialog) {
               })})`,
               value: "done"
             }];
-            dialog3?.replace(() => _$createComponent(api.ui.DialogSelect, {
+            dialog3?.replace(() => _$createComponent3(api.ui.DialogSelect, {
               get title() {
                 return t("settingsFocus");
               },
@@ -2010,15 +2039,15 @@ function runSettingsDialog(api, dialog) {
           };
           renderFocusDialog(dialog2);
         } else if (value === "refresh-usage") {
-          dialog2?.replace(() => _$createComponent(api.ui.DialogPrompt, {
+          dialog2?.replace(() => _$createComponent3(api.ui.DialogPrompt, {
             get title() {
               return t("settingsRefreshUsage");
             },
             description: () => (() => {
-              var _el$68 = _$createElement("text");
-              _$insertNode(_el$68, _$createTextNode(`\u8F93\u5165\u79D2\u6570\uFF08\u9ED8\u8BA4 60\uFF09`));
-              _$setProp(_el$68, "selectable", false);
-              return _el$68;
+              var _el$3 = _$createElement3("text");
+              _$insertNode3(_el$3, _$createTextNode3(`\u8F93\u5165\u79D2\u6570\uFF08\u9ED8\u8BA4 60\uFF09`));
+              _$setProp3(_el$3, "selectable", false);
+              return _el$3;
             })(),
             placeholder: "60",
             onConfirm: (val) => {
@@ -2040,15 +2069,15 @@ function runSettingsDialog(api, dialog) {
             onCancel: () => dialog2?.clear()
           }));
         } else if (value === "refresh-pricing") {
-          dialog2?.replace(() => _$createComponent(api.ui.DialogPrompt, {
+          dialog2?.replace(() => _$createComponent3(api.ui.DialogPrompt, {
             get title() {
               return t("settingsRefreshPricing");
             },
             description: () => (() => {
-              var _el$70 = _$createElement("text");
-              _$insertNode(_el$70, _$createTextNode(`\u8F93\u5165\u79D2\u6570\uFF08\u9ED8\u8BA4 1800\uFF09`));
-              _$setProp(_el$70, "selectable", false);
-              return _el$70;
+              var _el$5 = _$createElement3("text");
+              _$insertNode3(_el$5, _$createTextNode3(`\u8F93\u5165\u79D2\u6570\uFF08\u9ED8\u8BA4 1800\uFF09`));
+              _$setProp3(_el$5, "selectable", false);
+              return _el$5;
             })(),
             placeholder: "1800",
             onConfirm: (val) => {
@@ -2075,6 +2104,38 @@ function runSettingsDialog(api, dialog) {
     }));
   };
   renderSettingsDialog(dialog);
+}
+
+// src/index.tsx
+function createSidebarSlot(api) {
+  return {
+    order: 60,
+    slots: {
+      sidebar_content(ctx, _input) {
+        return _$createComponent4(GoUsagePanel, {
+          get theme() {
+            return ctx.theme.current;
+          },
+          api
+        });
+      }
+    }
+  };
+}
+function createPricingSlot(api) {
+  return {
+    order: 61,
+    slots: {
+      sidebar_content(ctx, _input) {
+        return _$createComponent4(PricePanel, {
+          get theme() {
+            return ctx.theme.current;
+          },
+          api
+        });
+      }
+    }
+  };
 }
 var tui = async (api) => {
   api.slots.register(createSidebarSlot(api));

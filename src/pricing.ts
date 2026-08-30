@@ -129,18 +129,35 @@ function extractLinks(html: string): string[] {
   return links
 }
 
+export type PricingErrorKind = "network" | "http" | "format"
+
+// 错误分类：区分网络失败 / HTTP 失败 / 官方页面结构变更
+export class PricingError extends Error {
+  kind: PricingErrorKind
+  constructor(kind: PricingErrorKind, message: string) {
+    super(message)
+    this.kind = kind
+    this.name = "PricingError"
+  }
+}
+
 export async function fetchPricing(): Promise<PricingData> {
-  const res = await fetch(DOCS_URL, {
-    headers: {
-      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-      "accept": "text/html",
-    },
-    signal: AbortSignal.timeout(15000),
-  })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  let res: Response
+  try {
+    res = await fetch(DOCS_URL, {
+      headers: {
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "accept": "text/html",
+      },
+      signal: AbortSignal.timeout(15000),
+    })
+  } catch (e) {
+    throw new PricingError("network", `network: ${e instanceof Error ? e.message : String(e)}`)
+  }
+  if (!res.ok) throw new PricingError("http", `HTTP ${res.status}`)
   const html = await res.text()
   const tables = extractTables(html)
-  if (tables.length < 4) throw new Error("Required tables not found")
+  if (tables.length < 4) throw new PricingError("format", "Required tables not found")
 
   const priceTable = tables[1]
   const limitTable = tables[0]
