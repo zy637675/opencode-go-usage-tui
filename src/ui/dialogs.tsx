@@ -74,7 +74,7 @@ export function runSettingsDialog(api: TuiPluginApi, dialog: any): void {
     const cfg = loadConfig()
     const options = [
       {
-        title: `${t("settingsFocus")} (${cfg.focusModels.length} 个)`,
+        title: `${t("settingsFocus")} (${cfg.focusModels.length} ${t("countUnit")})`,
         value: "focus-models",
       },
       {
@@ -102,7 +102,7 @@ export function runSettingsDialog(api: TuiPluginApi, dialog: any): void {
               }))
               const focusOptions = [
                 ...modelOptions,
-                { title: `${t("focusAll")} (${cur.length} 个已选)`, value: "select-all" },
+                { title: `${t("focusAllTitle", { n: cur.length })}`, value: "select-all" },
                 { title: t("focusNone"), value: "clear-all" },
                 { title: `${t("focusDone")} (${t("focusSelected", { n: cur.length })})`, value: "done" },
               ]
@@ -144,7 +144,7 @@ export function runSettingsDialog(api: TuiPluginApi, dialog: any): void {
             dialog2?.replace(() => (
               <api.ui.DialogPrompt
                 title={t("settingsRefreshUsage")}
-                description={() => <text selectable={false}>{"输入秒数（默认 60）"}</text>}
+                description={() => <text selectable={false}>{t("refreshUsageHint")}</text>}
                 placeholder="60"
                 onConfirm={(val) => {
                   const sec = Number(val.trim())
@@ -161,7 +161,7 @@ export function runSettingsDialog(api: TuiPluginApi, dialog: any): void {
             dialog2?.replace(() => (
               <api.ui.DialogPrompt
                 title={t("settingsRefreshPricing")}
-                description={() => <text selectable={false}>{"输入秒数（默认 1800）"}</text>}
+                description={() => <text selectable={false}>{t("refreshPricingHint")}</text>}
                 placeholder="1800"
                 onConfirm={(val) => {
                   const sec = Number(val.trim())

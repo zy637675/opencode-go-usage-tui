@@ -87,6 +87,11 @@ var ZH_T = {
   typeRemoved: "\u4E0B\u67B6",
   typePricing: "\u4EF7\u683C",
   typeLimits: "\u9650\u989D",
+  legendChanged: "\u7EFF=\u65B0\u589E \u84DD=\u4EF7\u683C \u6A59=\u9650\u989D\xB7\u70B9\u51FB\u5C55\u5F00",
+  countUnit: "\u4E2A",
+  refreshUsageHint: "\u8F93\u5165\u79D2\u6570\uFF08\u9ED8\u8BA4 60\uFF09",
+  refreshPricingHint: "\u8F93\u5165\u79D2\u6570\uFF08\u9ED8\u8BA4 1800\uFF09",
+  focusAllTitle: "\u5168\u90E8\u663E\u793A\uFF08\u5DF2\u9009 {n}\uFF09",
   settingsTitle: "Go \u7528\u91CF\u8BBE\u7F6E",
   settingsDesc: "\u5173\u6CE8\u6A21\u578B\u3001\u5237\u65B0\u95F4\u9694\u8BBE\u7F6E",
   settingsFocus: "\u5173\u6CE8\u7684\u6A21\u578B",
@@ -184,6 +189,11 @@ var EN_T = {
   typeRemoved: "Removed",
   typePricing: "Pricing",
   typeLimits: "Limit",
+  legendChanged: "Green=added Blue=pricing Orange=limits \xB7 click to expand",
+  countUnit: "selected",
+  refreshUsageHint: "Enter seconds (default 60)",
+  refreshPricingHint: "Enter seconds (default 1800)",
+  focusAllTitle: "Show all ({n} selected)",
   settingsTitle: "Go Usage Settings",
   settingsDesc: "Focused models, refresh interval settings",
   settingsFocus: "Focused models",
@@ -275,7 +285,7 @@ try {
 }
 
 // src/helpers.ts
-var VERSION = "1.3.7";
+var VERSION = "1.3.8";
 function formatReset(sec) {
   if (sec <= 0) return t("resetDone");
   const d = Math.floor(sec / 86400);
@@ -1130,8 +1140,8 @@ function GoUsagePanel(props) {
 // src/panels/PricePanel.tsx
 import { createComponent as _$createComponent2 } from "@opentui/solid";
 import { createTextNode as _$createTextNode2 } from "@opentui/solid";
-import { insertNode as _$insertNode2 } from "@opentui/solid";
 import { use as _$use2 } from "@opentui/solid";
+import { insertNode as _$insertNode2 } from "@opentui/solid";
 import { effect as _$effect2 } from "@opentui/solid";
 import { memo as _$memo2 } from "@opentui/solid";
 import { insert as _$insert2 } from "@opentui/solid";
@@ -1614,12 +1624,80 @@ function PricePanel(props) {
   function renderPriceDetail(m) {
     const prev = pricingStore()?.previous?.models.find((x) => x.id === m.id);
     const prevVariants = prev?.variants;
-    const arrow = (cur, old) => {
-      if (old == null || cur == null || old === cur) return "";
-      return cur > old ? " \u2191" : " \u2193";
+    const fmtNumPrice = (n) => `$${n}`;
+    const fmtNumLimit = (n) => n === 0 ? "\u2014" : n.toLocaleString("en-US");
+    const availW = Math.max(12, panelWidth() - 4);
+    const fieldLine = (labelPad, cur, old, numPart, unit, increaseIsGood) => {
+      if (cur == null) {
+        return (() => {
+          var _el$2 = _$createElement2("text");
+          _$setProp2(_el$2, "selectable", false);
+          _$insert2(_el$2, labelPad + "-");
+          _$effect2((_$p) => _$setProp2(_el$2, "fg", colors().muted, _$p));
+          return _el$2;
+        })();
+      }
+      const curText = numPart(cur);
+      if (old == null || old === cur) {
+        return (() => {
+          var _el$3 = _$createElement2("text");
+          _$setProp2(_el$3, "selectable", false);
+          _$insert2(_el$3, labelPad + curText + unit);
+          _$effect2((_$p) => _$setProp2(_el$3, "fg", colors().muted, _$p));
+          return _el$3;
+        })();
+      }
+      const up = cur > old;
+      const good = increaseIsGood === up;
+      const curFg = good ? colors().success : colors().error;
+      const arrow = up ? " \u2191" : " \u2193";
+      const oldSnippet = `\uFF08\u65E7${numPart(old)}\uFF09`;
+      const showOld = visualWidth(labelPad) + visualWidth(curText + oldSnippet + unit) <= availW;
+      return (() => {
+        var _el$4 = _$createElement2("text"), _el$5 = _$createElement2("span"), _el$6 = _$createElement2("span"), _el$7 = _$createElement2("span");
+        _$insertNode2(_el$4, _el$5);
+        _$insertNode2(_el$4, _el$6);
+        _$insertNode2(_el$4, _el$7);
+        _$setProp2(_el$4, "selectable", false);
+        _$insert2(_el$5, labelPad);
+        _$setProp2(_el$6, "style", {
+          fg: curFg
+        });
+        _$insert2(_el$6, curText);
+        _$insert2(_el$4, showOld ? (() => {
+          var _el$8 = _$createElement2("span");
+          _$insert2(_el$8, oldSnippet);
+          _$effect2((_$p) => _$setProp2(_el$8, "style", {
+            fg: colors().muted
+          }, _$p));
+          return _el$8;
+        })() : null, _el$7);
+        _$insert2(_el$7, unit);
+        _$insert2(_el$4, showOld ? null : (() => {
+          var _el$9 = _$createElement2("span");
+          _$setProp2(_el$9, "style", {
+            fg: curFg
+          });
+          _$insert2(_el$9, arrow);
+          return _el$9;
+        })(), null);
+        _$effect2((_p$) => {
+          var _v$ = {
+            fg: colors().muted
+          }, _v$2 = {
+            fg: colors().muted
+          };
+          _v$ !== _p$.e && (_p$.e = _$setProp2(_el$5, "style", _v$, _p$.e));
+          _v$2 !== _p$.t && (_p$.t = _$setProp2(_el$7, "style", _v$2, _p$.t));
+          return _p$;
+        }, {
+          e: void 0,
+          t: void 0
+        });
+        return _el$4;
+      })();
     };
-    const fmt = (cur, old) => cur == null ? "-" : `$${cur} /MTok${arrow(cur, old)}`;
-    const pad13 = (s) => visualPadEnd(s, 13);
+    const pad13 = (s) => visualPadEnd(s, 10);
     const lines = [];
     const tiers = m.variants;
     const hasTiers = tiers.length > 1;
@@ -1627,58 +1705,39 @@ function PricePanel(props) {
       tiers.forEach((v, ti) => {
         const isLastTier = ti === tiers.length - 1;
         lines.push((() => {
-          var _el$2 = _$createElement2("text");
-          _$setProp2(_el$2, "selectable", false);
-          _$insert2(_el$2, () => `  \u251C ${t("priceTier")}: ${v.label}`);
-          _$effect2((_$p) => _$setProp2(_el$2, "fg", colors().muted, _$p));
-          return _el$2;
+          var _el$0 = _$createElement2("text");
+          _$setProp2(_el$0, "selectable", false);
+          _$insert2(_el$0, () => `  \u251C ${t("priceTier")}: ${v.label}`);
+          _$effect2((_$p) => _$setProp2(_el$0, "fg", colors().muted, _$p));
+          return _el$0;
         })());
         const inner = isLastTier ? " " : "\u2502";
         const prevV = prevVariants?.find((p) => p.label === v.label) ?? prevVariants?.[ti];
-        const fields = [[t("priceInput"), fmt(v.pricing.input, prevV?.pricing.input)], [t("priceOutput"), fmt(v.pricing.output, prevV?.pricing.output)], [t("priceCacheRead"), fmt(v.pricing.cachedRead, prevV?.pricing.cachedRead)], [t("priceCacheWrite"), fmt(v.pricing.cachedWrite, prevV?.pricing.cachedWrite)]];
-        for (const [fl, fv] of fields) {
-          lines.push((() => {
-            var _el$3 = _$createElement2("text");
-            _$setProp2(_el$3, "selectable", false);
-            _$insert2(_el$3, () => pad13(`  ${inner} ${fl}:`) + fv);
-            _$effect2((_$p) => _$setProp2(_el$3, "fg", colors().muted, _$p));
-            return _el$3;
-          })());
-        }
+        lines.push(fieldLine(pad13(`  ${inner} ${t("priceInput")}:`), v.pricing.input, prevV?.pricing.input ?? null, fmtNumPrice, "/MTok", false));
+        lines.push(fieldLine(pad13(`  ${inner} ${t("priceOutput")}:`), v.pricing.output, prevV?.pricing.output ?? null, fmtNumPrice, "/MTok", false));
+        lines.push(fieldLine(pad13(`  ${inner} ${t("priceCacheRead")}:`), v.pricing.cachedRead, prevV?.pricing.cachedRead ?? null, fmtNumPrice, "/MTok", false));
+        lines.push(fieldLine(pad13(`  ${inner} ${t("priceCacheWrite")}:`), v.pricing.cachedWrite, prevV?.pricing.cachedWrite ?? null, fmtNumPrice, "/MTok", false));
       });
     } else {
       const v = tiers[0];
-      const fields = [[t("priceInput"), fmt(v.pricing.input, prev?.pricing.input)], [t("priceOutput"), fmt(v.pricing.output, prev?.pricing.output)], [t("priceCacheRead"), fmt(v.pricing.cachedRead, prev?.pricing.cachedRead)], [t("priceCacheWrite"), fmt(v.pricing.cachedWrite, prev?.pricing.cachedWrite)]];
-      for (const [fl, fv] of fields) {
-        lines.push((() => {
-          var _el$4 = _$createElement2("text");
-          _$setProp2(_el$4, "selectable", false);
-          _$insert2(_el$4, () => pad13(`  \u251C ${fl}:`) + fv);
-          _$effect2((_$p) => _$setProp2(_el$4, "fg", colors().muted, _$p));
-          return _el$4;
-        })());
-      }
+      lines.push(fieldLine(pad13(`  \u251C ${t("priceInput")}:`), v.pricing.input, prev?.pricing.input ?? null, fmtNumPrice, "/MTok", false));
+      lines.push(fieldLine(pad13(`  \u251C ${t("priceOutput")}:`), v.pricing.output, prev?.pricing.output ?? null, fmtNumPrice, "/MTok", false));
+      lines.push(fieldLine(pad13(`  \u251C ${t("priceCacheRead")}:`), v.pricing.cachedRead, prev?.pricing.cachedRead ?? null, fmtNumPrice, "/MTok", false));
+      lines.push(fieldLine(pad13(`  \u251C ${t("priceCacheWrite")}:`), v.pricing.cachedWrite, prev?.pricing.cachedWrite ?? null, fmtNumPrice, "/MTok", false));
     }
-    const fmtFull = (n) => n > 0 ? n.toLocaleString("en-US") : "\u2014";
-    const limitFields = [[t("priceReq5h"), fmtFull(m.limits.fiveHour)], [t("priceReqWeek"), fmtFull(m.limits.weekly)], [t("priceReqMonth"), fmtFull(m.limits.monthly)]];
-    for (const [fl, fv] of limitFields) {
-      lines.push((() => {
-        var _el$5 = _$createElement2("text");
-        _$setProp2(_el$5, "selectable", false);
-        _$insert2(_el$5, () => pad13(`  \u251C ${fl}:`) + fv);
-        _$effect2((_$p) => _$setProp2(_el$5, "fg", colors().muted, _$p));
-        return _el$5;
-      })());
+    const limitFields = [[t("priceReq5h"), m.limits.fiveHour, prev?.limits.fiveHour ?? null], [t("priceReqWeek"), m.limits.weekly, prev?.limits.weekly ?? null], [t("priceReqMonth"), m.limits.monthly, prev?.limits.monthly ?? null]];
+    for (const [fl, cur, old] of limitFields) {
+      lines.push(fieldLine(pad13(`  \u251C ${fl}:`), cur, old, fmtNumLimit, "", true));
     }
     const meta = [[t("priceSdk"), m.sdk || "-"], [t("priceRetention"), m.retention || "-"], [t("priceTraining"), m.training || "-"]];
     meta.forEach(([ml, mv], i) => {
       const conn = i < meta.length - 1 ? "\u251C" : "\u2514";
       lines.push((() => {
-        var _el$6 = _$createElement2("text");
-        _$setProp2(_el$6, "selectable", false);
-        _$insert2(_el$6, () => pad13(`  ${conn} ${ml}:`) + mv);
-        _$effect2((_$p) => _$setProp2(_el$6, "fg", colors().muted, _$p));
-        return _el$6;
+        var _el$1 = _$createElement2("text");
+        _$setProp2(_el$1, "selectable", false);
+        _$insert2(_el$1, () => pad13(`  ${conn} ${ml}:`) + mv);
+        _$effect2((_$p) => _$setProp2(_el$1, "fg", colors().muted, _$p));
+        return _el$1;
       })());
     });
     return lines;
@@ -1693,56 +1752,56 @@ function PricePanel(props) {
       return termCols() >= SIDEBAR_MIN_COLS;
     },
     get children() {
-      var _el$7 = _$createElement2("box"), _el$8 = _$createElement2("text"), _el$9 = _$createElement2("span"), _el$0 = _$createElement2("span"), _el$1 = _$createElement2("b"), _el$13 = _$createElement2("span");
-      _$insertNode2(_el$7, _el$8);
-      _$use2(boxRef, _el$7);
-      _$setProp2(_el$7, "border", true);
-      _$setProp2(_el$7, "paddingLeft", 1);
-      _$setProp2(_el$7, "paddingRight", 1);
-      _$setProp2(_el$7, "flexDirection", "column");
-      _$setProp2(_el$7, "gap", 0);
-      _$setProp2(_el$7, "onSizeChange", onSizeChange);
-      _$insertNode2(_el$8, _el$9);
-      _$insertNode2(_el$8, _el$0);
-      _$insertNode2(_el$8, _el$13);
-      _$setProp2(_el$8, "selectable", false);
-      _$setProp2(_el$8, "onMouseUp", () => setOpen((o) => !o));
-      _$insert2(_el$9, () => open() ? "\u25BC " : "\u25B6 ");
-      _$insertNode2(_el$0, _el$1);
-      _$insert2(_el$1, () => t("priceTitle"));
-      _$insert2(_el$8, _$createComponent2(Show2, {
+      var _el$10 = _$createElement2("box"), _el$11 = _$createElement2("text"), _el$12 = _$createElement2("span"), _el$13 = _$createElement2("span"), _el$14 = _$createElement2("b"), _el$18 = _$createElement2("span");
+      _$insertNode2(_el$10, _el$11);
+      _$use2(boxRef, _el$10);
+      _$setProp2(_el$10, "border", true);
+      _$setProp2(_el$10, "paddingLeft", 1);
+      _$setProp2(_el$10, "paddingRight", 1);
+      _$setProp2(_el$10, "flexDirection", "column");
+      _$setProp2(_el$10, "gap", 0);
+      _$setProp2(_el$10, "onSizeChange", onSizeChange);
+      _$insertNode2(_el$11, _el$12);
+      _$insertNode2(_el$11, _el$13);
+      _$insertNode2(_el$11, _el$18);
+      _$setProp2(_el$11, "selectable", false);
+      _$setProp2(_el$11, "onMouseUp", () => setOpen((o) => !o));
+      _$insert2(_el$12, () => open() ? "\u25BC " : "\u25B6 ");
+      _$insertNode2(_el$13, _el$14);
+      _$insert2(_el$14, () => t("priceTitle"));
+      _$insert2(_el$11, _$createComponent2(Show2, {
         get when() {
           return sharedPricing();
         },
         get children() {
-          var _el$10 = _$createElement2("span"), _el$11 = _$createTextNode2(` (`), _el$12 = _$createTextNode2(`)`);
-          _$insertNode2(_el$10, _el$11);
-          _$insertNode2(_el$10, _el$12);
-          _$insert2(_el$10, () => sharedPricing().models.length, _el$12);
-          _$effect2((_$p) => _$setProp2(_el$10, "style", {
+          var _el$15 = _$createElement2("span"), _el$16 = _$createTextNode2(` (`), _el$17 = _$createTextNode2(`)`);
+          _$insertNode2(_el$15, _el$16);
+          _$insertNode2(_el$15, _el$17);
+          _$insert2(_el$15, () => sharedPricing().models.length, _el$17);
+          _$effect2((_$p) => _$setProp2(_el$15, "style", {
             fg: colors().muted
           }, _$p));
-          return _el$10;
+          return _el$15;
         }
-      }), _el$13);
-      _$insert2(_el$13, () => sep().slice(visualWidth((open() ? "\u25BC " : "\u25B6 ") + t("priceTitle") + (sharedPricing() ? ` (${sharedPricing().models.length})` : ""))));
-      _$insert2(_el$7, _$createComponent2(Show2, {
+      }), _el$18);
+      _$insert2(_el$18, () => sep().slice(visualWidth((open() ? "\u25BC " : "\u25B6 ") + t("priceTitle") + (sharedPricing() ? ` (${sharedPricing().models.length})` : ""))));
+      _$insert2(_el$10, _$createComponent2(Show2, {
         get when() {
           return open();
         },
         get children() {
           return [(() => {
-            var _el$14 = _$createElement2("text");
-            _$setProp2(_el$14, "selectable", false);
-            _$insert2(_el$14, () => justify(t("priceModelCol"), t("priceReqs")));
-            _$effect2((_$p) => _$setProp2(_el$14, "fg", colors().muted, _$p));
-            return _el$14;
+            var _el$19 = _$createElement2("text");
+            _$setProp2(_el$19, "selectable", false);
+            _$insert2(_el$19, () => justify(t("priceModelCol"), t("priceReqs")));
+            _$effect2((_$p) => _$setProp2(_el$19, "fg", colors().muted, _$p));
+            return _el$19;
           })(), (() => {
-            var _el$15 = _$createElement2("text");
-            _$setProp2(_el$15, "selectable", false);
-            _$insert2(_el$15, sep);
-            _$effect2((_$p) => _$setProp2(_el$15, "fg", colors().muted, _$p));
-            return _el$15;
+            var _el$20 = _$createElement2("text");
+            _$setProp2(_el$20, "selectable", false);
+            _$insert2(_el$20, sep);
+            _$effect2((_$p) => _$setProp2(_el$20, "fg", colors().muted, _$p));
+            return _el$20;
           })(), _$createComponent2(Show2, {
             get when() {
               return priceLoading() || !sharedPricing();
@@ -1754,48 +1813,48 @@ function PricePanel(props) {
                 },
                 get fallback() {
                   return (() => {
-                    var _el$22 = _$createElement2("text");
-                    _$setProp2(_el$22, "selectable", false);
-                    _$insert2(_el$22, () => t("priceLoading"));
-                    _$effect2((_$p) => _$setProp2(_el$22, "fg", colors().muted, _$p));
-                    return _el$22;
+                    var _el$26 = _$createElement2("text");
+                    _$setProp2(_el$26, "selectable", false);
+                    _$insert2(_el$26, () => t("priceLoading"));
+                    _$effect2((_$p) => _$setProp2(_el$26, "fg", colors().muted, _$p));
+                    return _el$26;
                   })();
                 },
                 get children() {
                   return [_$memo2(() => _$memo2(() => !!listReady())() ? sharedPricing().models.filter((m) => {
-                    return cfg().focusModels.length === 0 || cfg().focusModels.includes(m.id);
+                    return cfg().focusModels.length === 0 || cfg().focusModels.includes(m.id) || changedModels().get(m.id)?.has("added") === true;
                   }).map((m) => renderLimitRow(m)) : null), (() => {
-                    var _el$17 = _$createElement2("text");
-                    _$setProp2(_el$17, "selectable", false);
-                    _$insert2(_el$17, () => justify(t("priceUpdated"), new Date(sharedPricing().fetchTime).toLocaleTimeString()));
-                    _$effect2((_$p) => _$setProp2(_el$17, "fg", colors().muted, _$p));
-                    return _el$17;
+                    var _el$22 = _$createElement2("text");
+                    _$setProp2(_el$22, "selectable", false);
+                    _$insert2(_el$22, () => justify(t("priceUpdated"), new Date(sharedPricing().fetchTime).toLocaleTimeString()));
+                    _$effect2((_$p) => _$setProp2(_el$22, "fg", colors().muted, _$p));
+                    return _el$22;
                   })(), _$createComponent2(Show2, {
                     get when() {
                       return _$memo2(() => !!pricingStore())() && pricingStore().history.length > 0;
                     },
                     get children() {
-                      var _el$18 = _$createElement2("text");
-                      _$setProp2(_el$18, "selectable", false);
-                      _$insert2(_el$18, () => t("priceChangesSummary", {
+                      var _el$23 = _$createElement2("text");
+                      _$setProp2(_el$23, "selectable", false);
+                      _$insert2(_el$23, () => t("priceChangesSummary", {
                         t: pricingStore().history[0].summary.total,
                         a: pricingStore().history[0].summary.added,
                         r: pricingStore().history[0].summary.removed,
                         l: pricingStore().history[0].summary.limitChanges
                       }));
-                      _$effect2((_$p) => _$setProp2(_el$18, "fg", colors().warning, _$p));
-                      return _el$18;
+                      _$effect2((_$p) => _$setProp2(_el$23, "fg", colors().warning, _$p));
+                      return _el$23;
                     }
                   }), _$createComponent2(Show2, {
                     get when() {
                       return changedModels().size > 0;
                     },
                     get children() {
-                      var _el$19 = _$createElement2("text");
-                      _$insertNode2(_el$19, _$createTextNode2(`\u7EFF=\u65B0\u589E \u84DD=\u4EF7\u683C \u6A59=\u9650\u989D\xB7\u70B9\u51FB\u5C55\u5F00`));
-                      _$setProp2(_el$19, "selectable", false);
-                      _$effect2((_$p) => _$setProp2(_el$19, "fg", colors().muted, _$p));
-                      return _el$19;
+                      var _el$24 = _$createElement2("text");
+                      _$setProp2(_el$24, "selectable", false);
+                      _$insert2(_el$24, () => t("legendChanged"));
+                      _$effect2((_$p) => _$setProp2(_el$24, "fg", colors().muted, _$p));
+                      return _el$24;
                     }
                   }), _$createComponent2(Show2, {
                     get when() {
@@ -1803,20 +1862,20 @@ function PricePanel(props) {
                     },
                     get children() {
                       return [(() => {
-                        var _el$21 = _$createElement2("text");
-                        _$setProp2(_el$21, "selectable", false);
-                        _$insert2(_el$21, () => `${t("changelogTitle")} (${new Date(pricingStore().history[0].fetchTime).toLocaleTimeString()})`);
-                        _$effect2((_$p) => _$setProp2(_el$21, "fg", colors().muted, _$p));
-                        return _el$21;
+                        var _el$25 = _$createElement2("text");
+                        _$setProp2(_el$25, "selectable", false);
+                        _$insert2(_el$25, () => `${t("changelogTitle")} (${new Date(pricingStore().history[0].fetchTime).toLocaleTimeString()})`);
+                        _$effect2((_$p) => _$setProp2(_el$25, "fg", colors().muted, _$p));
+                        return _el$25;
                       })(), _$memo2(() => pricingStore().history[0].changes.slice(0, 12).map((c) => {
                         const label = c.type === "added" ? t("typeAdded") : c.type === "removed" ? t("typeRemoved") : c.type === "pricing" ? t("typePricing") : t("typeLimits");
                         const fg = c.type === "added" ? colors().success : c.type === "removed" ? colors().error : c.type === "pricing" ? colors().primary : colors().warning;
                         return (() => {
-                          var _el$23 = _$createElement2("text");
-                          _$setProp2(_el$23, "fg", fg);
-                          _$setProp2(_el$23, "selectable", false);
-                          _$insert2(_el$23, () => `  ${label} ${abbreviateName(c.modelName, 20)}`);
-                          return _el$23;
+                          var _el$27 = _$createElement2("text");
+                          _$setProp2(_el$27, "fg", fg);
+                          _$setProp2(_el$27, "selectable", false);
+                          _$insert2(_el$27, () => `  ${label} ${abbreviateName(c.modelName, 20)}`);
+                          return _el$27;
                         })();
                       }))];
                     }
@@ -1825,27 +1884,27 @@ function PricePanel(props) {
               });
             },
             get children() {
-              var _el$16 = _$createElement2("text");
-              _$setProp2(_el$16, "selectable", false);
-              _$insert2(_el$16, () => t("priceLoading"));
-              _$effect2((_$p) => _$setProp2(_el$16, "fg", colors().muted, _$p));
-              return _el$16;
+              var _el$21 = _$createElement2("text");
+              _$setProp2(_el$21, "selectable", false);
+              _$insert2(_el$21, () => t("priceLoading"));
+              _$effect2((_$p) => _$setProp2(_el$21, "fg", colors().muted, _$p));
+              return _el$21;
             }
           })];
         }
       }), null);
       _$effect2((_p$) => {
-        var _v$ = colors().border, _v$2 = {
+        var _v$3 = colors().border, _v$4 = {
           fg: colors().muted
-        }, _v$3 = {
+        }, _v$5 = {
           fg: colors().primary
-        }, _v$4 = {
+        }, _v$6 = {
           fg: colors().muted
         };
-        _v$ !== _p$.e && (_p$.e = _$setProp2(_el$7, "borderColor", _v$, _p$.e));
-        _v$2 !== _p$.t && (_p$.t = _$setProp2(_el$9, "style", _v$2, _p$.t));
-        _v$3 !== _p$.a && (_p$.a = _$setProp2(_el$0, "style", _v$3, _p$.a));
-        _v$4 !== _p$.o && (_p$.o = _$setProp2(_el$13, "style", _v$4, _p$.o));
+        _v$3 !== _p$.e && (_p$.e = _$setProp2(_el$10, "borderColor", _v$3, _p$.e));
+        _v$4 !== _p$.t && (_p$.t = _$setProp2(_el$12, "style", _v$4, _p$.t));
+        _v$5 !== _p$.a && (_p$.a = _$setProp2(_el$13, "style", _v$5, _p$.a));
+        _v$6 !== _p$.o && (_p$.o = _$setProp2(_el$18, "style", _v$6, _p$.o));
         return _p$;
       }, {
         e: void 0,
@@ -1853,14 +1912,12 @@ function PricePanel(props) {
         a: void 0,
         o: void 0
       });
-      return _el$7;
+      return _el$10;
     }
   });
 }
 
 // src/ui/dialogs.tsx
-import { createTextNode as _$createTextNode3 } from "@opentui/solid";
-import { insertNode as _$insertNode3 } from "@opentui/solid";
 import { insert as _$insert3 } from "@opentui/solid";
 import { setProp as _$setProp3 } from "@opentui/solid";
 import { createElement as _$createElement3 } from "@opentui/solid";
@@ -1956,7 +2013,7 @@ function runSettingsDialog(api, dialog) {
   const renderSettingsDialog = (dialog2) => {
     const cfg = loadConfig();
     const options = [{
-      title: `${t("settingsFocus")} (${cfg.focusModels.length} \u4E2A)`,
+      title: `${t("settingsFocus")} (${cfg.focusModels.length} ${t("countUnit")})`,
       value: "focus-models"
     }, {
       title: `${t("settingsRefreshUsage")} (${Math.round(cfg.refreshIntervalMs / 1e3)}s)`,
@@ -1981,7 +2038,9 @@ function runSettingsDialog(api, dialog) {
               value: m.id
             }));
             const focusOptions = [...modelOptions, {
-              title: `${t("focusAll")} (${cur.length} \u4E2A\u5DF2\u9009)`,
+              title: `${t("focusAllTitle", {
+                n: cur.length
+              })}`,
               value: "select-all"
             }, {
               title: t("focusNone"),
@@ -2045,8 +2104,8 @@ function runSettingsDialog(api, dialog) {
             },
             description: () => (() => {
               var _el$3 = _$createElement3("text");
-              _$insertNode3(_el$3, _$createTextNode3(`\u8F93\u5165\u79D2\u6570\uFF08\u9ED8\u8BA4 60\uFF09`));
               _$setProp3(_el$3, "selectable", false);
+              _$insert3(_el$3, () => t("refreshUsageHint"));
               return _el$3;
             })(),
             placeholder: "60",
@@ -2074,10 +2133,10 @@ function runSettingsDialog(api, dialog) {
               return t("settingsRefreshPricing");
             },
             description: () => (() => {
-              var _el$5 = _$createElement3("text");
-              _$insertNode3(_el$5, _$createTextNode3(`\u8F93\u5165\u79D2\u6570\uFF08\u9ED8\u8BA4 1800\uFF09`));
-              _$setProp3(_el$5, "selectable", false);
-              return _el$5;
+              var _el$4 = _$createElement3("text");
+              _$setProp3(_el$4, "selectable", false);
+              _$insert3(_el$4, () => t("refreshPricingHint"));
+              return _el$4;
             })(),
             placeholder: "1800",
             onConfirm: (val) => {

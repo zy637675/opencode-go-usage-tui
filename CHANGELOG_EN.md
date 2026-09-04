@@ -1,0 +1,64 @@
+# Changelog
+
+All notable changes to opencode-go-usage-tui. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [1.3.8]
+### Added
+- Old-value comparison for price/limit changes: in expanded details, changed fields color the current value by direction (price up=red, down=green; limit up=green, down=red) and show the old value inline (`(old N)`), making changes clearer.
+### Fixed
+- When "focused models" is set, newly added models are now always shown (no longer hidden by the focus filter) and highlighted in green as "added".
+- Chinese text remained after switching to English (legend, settings hints, focused-model count etc. moved to i18n).
+
+## [1.3.7]
+### Refactored
+- Split the 1251-line single file into modules: `config` / `state` / `helpers` / `hooks` / `api` / `panels` / `ui`.
+- Converged the two panels' resize guards and theme-color logic into reusable hooks (`usePanelBox` / `useThemeColors`).
+- Price panel alignment now uses a pure signal-based width instead of reading live `boxEl.width`.
+### Fixed
+- Changing the usage/limit refresh interval now takes effect immediately (no restart needed).
+- Categorized pricing fetch failures: network / HTTP / official page structure change, each with its own message.
+- Automatic backoff on network failure: after 3 consecutive failures the refresh interval is stretched 5x (capped at 10 min), reset on success.
+- Abort in-flight per-model usage requests on unmount.
+- Show "No data" instead of "Query failed" when there is no usage data.
+- Fixed blank line when expanding/collapsing per-model usage details.
+### Other
+- README language-switch links now point to full repository URLs (no more 404 on the npmjs page).
+
+## [1.3.6]
+### Added
+- "Show details" on the usage panel: per-model breakdown for 5h / Weekly / Monthly listing occupied %, usage ($) and quota ($); multiple ranges can stay expanded and refresh automatically.
+### Fixed
+- Ctrl+C exit of opencode was stalled by persistent timers, causing the cmd window to lag then close (all polls are now `unref`'d).
+- Usage/pricing parsing adapted to the new official data format (decimal percents, `usage`/`limit` fields, per-model detail endpoint).
+
+## [1.3.5]
+### Added
+- Narrow-screen protection: panels auto-hide when the terminal has fewer columns than a threshold and restore when widened.
+- Global exception safety net and a singleton pricing poll to prevent timer stacking across remounts.
+### Fixed
+- Crash when switching sessions with `/session` (reference to an undeclared variable and an invalid call).
+- "Query failed" when the usage percent is a decimal (e.g. 0.1%).
+
+## [1.3.4]
+### Fixed
+- Text-selection highlight when expanding model details (restored `selectable={false}` on all panel text).
+
+## [1.3.3]
+### Fixed
+- Blank line between model rows (cascading forced re-render after data arrival to re-measure each row height).
+
+## [1.3.2]
+### Added
+- Inline expansion on the model limits panel: tiered pricing, request limits, metadata details.
+- Auto-comparison on every refresh: added=green / pricing=blue / limits=orange, inline highlight + toast + change log at the bottom.
+- Collapsed rows show the usage cap ($); expanded details show exact request counts (thousands separators).
+
+## [1.3.0]
+### Fixed
+- Usage at 100% (`rate-limited`) now displays correctly with reset time instead of "Query failed".
+- Right-aligned price panel values.
+
+## [1.2.0]
+### Added
+- Model request limits panel, focused-models filter, refresh interval settings.
+- Earlier: auth cookie encrypted with AES-256-GCM with automatic migration of legacy plaintext config.

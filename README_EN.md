@@ -124,7 +124,7 @@ The cookie is valid for about 1 year; get a new one after it expires.
 - Click the panel title to collapse/expand
 - Each of 5h / Weekly / Monthly usage has a "Show details" toggle: lists per-model occupied %, usage ($) and quota ($); multiple ranges can stay expanded at once
 - Panels auto-hide when the terminal is too narrow (< 90 columns) and restore when widened
-- The panel title shows the current plugin version (e.g. `v1.3.7`)
+- The panel title shows the current plugin version (e.g. `v1.3.8`)
 
 ## Model request limits panel
 
@@ -137,6 +137,8 @@ The cookie is valid for about 1 year; get a new one after it expires.
 - Auto-refreshes every 30 minutes by default (adjustable via `/go-settings` or `pricing_interval_sec`)
 - Each refresh diffs against the last snapshot:
   - Changed rows are color-coded: added=green, price change=blue, limit change=orange; click to expand details
+  - In expanded details, changed fields color the current value by direction (price up=red/down=green, limit up=green/down=red) and show the old value inline as `(old N)`
+  - When "focused models" is set, newly added models are still shown (highlighted green), never hidden by the focus list
   - Toast alert + "limit change log" at the panel bottom; last 10 changes kept in `go-pricing-data.json`
 - When quota hits 100% (`rate-limited` status), usage and reset time still display normally - no "query failed" error
 

@@ -221,13 +221,39 @@ export function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi })
   function renderPriceDetail(m: ModelPrice): JSX.Element[] {
     const prev = pricingStore()?.previous?.models.find((x) => x.id === m.id)
     const prevVariants = prev?.variants
-    const arrow = (cur: number | null, old: number | null) => {
-      if (old == null || cur == null || old === cur) return ""
-      return cur > old ? " \u2191" : " \u2193"
+    // 变更字段渲染：当前值按方向着色（升=红/降=绿按语义），旧值内联为 muted"（旧N）"省宽；
+    // 仍保留宽度守卫，极端窄时省略旧值防折行
+    const fmtNumPrice = (n: number) => `$${n}`
+    // 0 显示为"—"（无数据）；负数如实显示（防御：差值模拟等场景）
+    const fmtNumLimit = (n: number) => (n === 0 ? "\u2014" : n.toLocaleString("en-US"))
+    const availW = Math.max(12, panelWidth() - 4)
+    const fieldLine = (labelPad: string, cur: number | null, old: number | null, numPart: (n: number) => string, unit: string, increaseIsGood: boolean): JSX.Element => {
+      if (cur == null) {
+        return <text fg={colors().muted} selectable={false}>{labelPad + "-"}</text>
+      }
+      const curText = numPart(cur)
+      if (old == null || old === cur) {
+        return <text fg={colors().muted} selectable={false}>{labelPad + curText + unit}</text>
+      }
+      const up = cur > old
+      const good = increaseIsGood === up
+      const curFg = good ? colors().success : colors().error
+      const arrow = up ? " \u2191" : " \u2193"
+      const oldSnippet = `（旧${numPart(old)}）`
+      // 方案A：显示旧值时省略箭头（方向由 旧值vs当前值+颜色 表达）；仅当无箭头也放不下
+      // 时才回退为"箭头+当前值"（无旧值），保证不折行
+      const showOld = visualWidth(labelPad) + visualWidth(curText + oldSnippet + unit) <= availW
+      return (
+        <text selectable={false}>
+          <span style={{ fg: colors().muted }}>{labelPad}</span>
+          <span style={{ fg: curFg }}>{curText}</span>
+          {showOld ? <span style={{ fg: colors().muted }}>{oldSnippet}</span> : null}
+          <span style={{ fg: colors().muted }}>{unit}</span>
+          {showOld ? null : <span style={{ fg: curFg }}>{arrow}</span>}
+        </text>
+      )
     }
-    const fmt = (cur: number | null, old: number | null) =>
-      (cur == null ? "-" : `$${cur} /MTok${arrow(cur, old)}`)
-    const pad13 = (s: string) => visualPadEnd(s, 13)
+    const pad13 = (s: string) => visualPadEnd(s, 10)
     const lines: JSX.Element[] = []
     const tiers = m.variants
     const hasTiers = tiers.length > 1
@@ -238,37 +264,26 @@ export function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi })
         lines.push(<text fg={colors().muted} selectable={false}>{`  \u251c ${t("priceTier")}: ${v.label}`}</text>)
         const inner = isLastTier ? " " : "\u2502"
         const prevV = prevVariants?.find((p) => p.label === v.label) ?? prevVariants?.[ti]
-        const fields: [string, string][] = [
-          [t("priceInput"), fmt(v.pricing.input, prevV?.pricing.input)],
-          [t("priceOutput"), fmt(v.pricing.output, prevV?.pricing.output)],
-          [t("priceCacheRead"), fmt(v.pricing.cachedRead, prevV?.pricing.cachedRead)],
-          [t("priceCacheWrite"), fmt(v.pricing.cachedWrite, prevV?.pricing.cachedWrite)],
-        ]
-        for (const [fl, fv] of fields) {
-          lines.push(<text fg={colors().muted} selectable={false}>{pad13(`  ${inner} ${fl}:`) + fv}</text>)
-        }
+        lines.push(fieldLine(pad13(`  ${inner} ${t("priceInput")}:`), v.pricing.input, prevV?.pricing.input ?? null, fmtNumPrice, "/MTok", false))
+        lines.push(fieldLine(pad13(`  ${inner} ${t("priceOutput")}:`), v.pricing.output, prevV?.pricing.output ?? null, fmtNumPrice, "/MTok", false))
+        lines.push(fieldLine(pad13(`  ${inner} ${t("priceCacheRead")}:`), v.pricing.cachedRead, prevV?.pricing.cachedRead ?? null, fmtNumPrice, "/MTok", false))
+        lines.push(fieldLine(pad13(`  ${inner} ${t("priceCacheWrite")}:`), v.pricing.cachedWrite, prevV?.pricing.cachedWrite ?? null, fmtNumPrice, "/MTok", false))
       })
     } else {
       const v = tiers[0]
-      const fields: [string, string][] = [
-        [t("priceInput"), fmt(v.pricing.input, prev?.pricing.input)],
-        [t("priceOutput"), fmt(v.pricing.output, prev?.pricing.output)],
-        [t("priceCacheRead"), fmt(v.pricing.cachedRead, prev?.pricing.cachedRead)],
-        [t("priceCacheWrite"), fmt(v.pricing.cachedWrite, prev?.pricing.cachedWrite)],
-      ]
-      for (const [fl, fv] of fields) {
-        lines.push(<text fg={colors().muted} selectable={false}>{pad13(`  \u251c ${fl}:`) + fv}</text>)
-      }
+      lines.push(fieldLine(pad13(`  \u251c ${t("priceInput")}:`), v.pricing.input, prev?.pricing.input ?? null, fmtNumPrice, "/MTok", false))
+      lines.push(fieldLine(pad13(`  \u251c ${t("priceOutput")}:`), v.pricing.output, prev?.pricing.output ?? null, fmtNumPrice, "/MTok", false))
+      lines.push(fieldLine(pad13(`  \u251c ${t("priceCacheRead")}:`), v.pricing.cachedRead, prev?.pricing.cachedRead ?? null, fmtNumPrice, "/MTok", false))
+      lines.push(fieldLine(pad13(`  \u251c ${t("priceCacheWrite")}:`), v.pricing.cachedWrite, prev?.pricing.cachedWrite ?? null, fmtNumPrice, "/MTok", false))
     }
 
-    const fmtFull = (n: number) => (n > 0 ? n.toLocaleString("en-US") : "\u2014")
-    const limitFields: [string, string][] = [
-      [t("priceReq5h"), fmtFull(m.limits.fiveHour)],
-      [t("priceReqWeek"), fmtFull(m.limits.weekly)],
-      [t("priceReqMonth"), fmtFull(m.limits.monthly)],
+    const limitFields: [string, number, number | null][] = [
+      [t("priceReq5h"), m.limits.fiveHour, prev?.limits.fiveHour ?? null],
+      [t("priceReqWeek"), m.limits.weekly, prev?.limits.weekly ?? null],
+      [t("priceReqMonth"), m.limits.monthly, prev?.limits.monthly ?? null],
     ]
-    for (const [fl, fv] of limitFields) {
-      lines.push(<text fg={colors().muted} selectable={false}>{pad13(`  \u251c ${fl}:`) + fv}</text>)
+    for (const [fl, cur, old] of limitFields) {
+      lines.push(fieldLine(pad13(`  \u251c ${fl}:`), cur, old, fmtNumLimit, "", true))
     }
 
     const meta: [string, string][] = [
@@ -322,7 +337,10 @@ export function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi })
             <text fg={colors().muted} selectable={false}>{t("priceLoading")}</text>
           }>
             {listReady() ? sharedPricing()!.models.filter((m) => {
-              return cfg().focusModels.length === 0 || cfg().focusModels.includes(m.id)
+              // 关注列表：无列表显示全部；本次新增模型即使不在关注列表也始终显示（官方上新要可见）
+              return cfg().focusModels.length === 0
+                || cfg().focusModels.includes(m.id)
+                || changedModels().get(m.id)?.has("added") === true
             }).map((m) => renderLimitRow(m)) : null}
             <text fg={colors().muted} selectable={false}>
               {justify(t("priceUpdated"), new Date(sharedPricing()!.fetchTime).toLocaleTimeString())}
@@ -338,7 +356,7 @@ export function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi })
               </text>
             </Show>
             <Show when={changedModels().size > 0}>
-              <text fg={colors().muted} selectable={false}>{"绿=新增 蓝=价格 橙=限额·点击展开"}</text>
+              <text fg={colors().muted} selectable={false}>{t("legendChanged")}</text>
             </Show>
             <Show when={pricingStore() && pricingStore()!.history.length > 0 && pricingStore()!.history[0].summary.total > 0}>
               <text fg={colors().muted} selectable={false}>
