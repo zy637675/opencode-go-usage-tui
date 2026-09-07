@@ -118,6 +118,17 @@ function extractRows(tableHtml: string): string[][] {
   return rows
 }
 
+// 取表格首行（表头）拼成小写文本，用于按内容识别表类型（官方可能增删前置表，不能依赖下标）
+function tableHeaderText(tableHtml: string): string {
+  const m = tableHtml.match(/<tr[^>]*>([\s\S]*?)<\/tr>/i)
+  if (!m) return ""
+  const cells: string[] = []
+  const cellRe = /<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi
+  let cm: RegExpExecArray | null
+  while ((cm = cellRe.exec(m[1])) !== null) cells.push(cleanText(cm[1]))
+  return cells.join(" ").toLowerCase()
+}
+
 function extractLinks(html: string): string[] {
   const links: string[] = []
   const re = /<a[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi
@@ -159,10 +170,23 @@ export async function fetchPricing(): Promise<PricingData> {
   const tables = extractTables(html)
   if (tables.length < 4) throw new PricingError("format", "Required tables not found")
 
-  const priceTable = tables[1]
-  const limitTable = tables[0]
-  const endpointTable = tables[2]
-  const retentionTable = tables[3]
+  // 官方页面会前置 changelog 表，按表头内容识别目标表，避免依赖固定下标
+  const limitTable = tables.find((t) => /requests per 5 hour|per 5 hour request/.test(tableHeaderText(t)))
+  const priceTable = tables.find((t) => {
+    const h = tableHeaderText(t)
+    return h.includes("input") && h.includes("output") && h.includes("usage")
+  })
+  const endpointTable = tables.find((t) => {
+    const h = tableHeaderText(t)
+    return h.includes("endpoint") || h.includes("model id")
+  })
+  const retentionTable = tables.find((t) => {
+    const h = tableHeaderText(t)
+    return h.includes("training") && h.includes("retention")
+  })
+  if (!limitTable || !priceTable || !endpointTable || !retentionTable) {
+    throw new PricingError("format", "Required tables not found")
+  }
 
   const priceRows = extractRows(priceTable)
   const limitRows = extractRows(limitTable)

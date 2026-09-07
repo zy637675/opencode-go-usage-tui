@@ -285,7 +285,7 @@ try {
 }
 
 // src/helpers.ts
-var VERSION = "1.3.8";
+var VERSION = "1.3.9";
 function formatReset(sec) {
   if (sec <= 0) return t("resetDone");
   const d = Math.floor(sec / 86400);
@@ -1198,6 +1198,15 @@ function extractRows(tableHtml) {
   }
   return rows;
 }
+function tableHeaderText(tableHtml) {
+  const m = tableHtml.match(/<tr[^>]*>([\s\S]*?)<\/tr>/i);
+  if (!m) return "";
+  const cells = [];
+  const cellRe = /<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi;
+  let cm;
+  while ((cm = cellRe.exec(m[1])) !== null) cells.push(cleanText(cm[1]));
+  return cells.join(" ").toLowerCase();
+}
 function extractLinks(html) {
   const links = [];
   const re = /<a[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi;
@@ -1233,10 +1242,22 @@ async function fetchPricing() {
   const html = await res.text();
   const tables = extractTables(html);
   if (tables.length < 4) throw new PricingError("format", "Required tables not found");
-  const priceTable = tables[1];
-  const limitTable = tables[0];
-  const endpointTable = tables[2];
-  const retentionTable = tables[3];
+  const limitTable = tables.find((t2) => /requests per 5 hour|per 5 hour request/.test(tableHeaderText(t2)));
+  const priceTable = tables.find((t2) => {
+    const h = tableHeaderText(t2);
+    return h.includes("input") && h.includes("output") && h.includes("usage");
+  });
+  const endpointTable = tables.find((t2) => {
+    const h = tableHeaderText(t2);
+    return h.includes("endpoint") || h.includes("model id");
+  });
+  const retentionTable = tables.find((t2) => {
+    const h = tableHeaderText(t2);
+    return h.includes("training") && h.includes("retention");
+  });
+  if (!limitTable || !priceTable || !endpointTable || !retentionTable) {
+    throw new PricingError("format", "Required tables not found");
+  }
   const priceRows = extractRows(priceTable);
   const limitRows = extractRows(limitTable);
   const endpointRows = extractRows(endpointTable);
@@ -2032,7 +2053,8 @@ function runSettingsDialog(api, dialog) {
         if (value === "focus-models") {
           const renderFocusDialog = (dialog3) => {
             const cur = loadConfig().focusModels;
-            const allModels = sharedPricing()?.models ?? [];
+            const live = sharedPricing()?.models;
+            const allModels = live && live.length > 0 ? live : loadPricingStore().current.models;
             const modelOptions = allModels.map((m) => ({
               title: `${cur.includes(m.id) ? "\u2611" : "\u2610"} ${m.name} (${m.pricing.input ?? "-"}/${m.pricing.output ?? "-"})`,
               value: m.id

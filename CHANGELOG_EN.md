@@ -2,6 +2,11 @@
 
 All notable changes to opencode-go-usage-tui. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.3.9]
+### Fixed
+- Model scraping broke (returned 0 models) after the official docs page prepended changelog tables. Tables are now identified by header content instead of fixed indices.
+- The `/go-settings` focused-model picker now falls back to the local pricing store when in-memory data isn't loaded yet, so it no longer shows 0 selectable models.
+
 ## [1.3.8]
 ### Added
 - Old-value comparison for price/limit changes: in expanded details, changed fields color the current value by direction (price up=red, down=green; limit up=green, down=red) and show the old value inline (`(old N)`), making changes clearer.

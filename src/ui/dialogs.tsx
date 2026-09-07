@@ -3,6 +3,7 @@ import type { TuiPluginApi } from "@opencode-ai/plugin/tui"
 import { loadConfig, saveConfig, KV_PREFIX } from "../config"
 import { t, langCode, setLangCode, setConfigTick, sharedPricing } from "../state"
 import { kvTryGet, kvTrySet } from "../helpers"
+import { loadPricingStore } from "../pricing"
 import { LANG_META } from "../i18n"
 import type { LangCode } from "../i18n"
 
@@ -95,7 +96,9 @@ export function runSettingsDialog(api: TuiPluginApi, dialog: any): void {
           if (value === "focus-models") {
             const renderFocusDialog = (dialog3: any) => {
               const cur = loadConfig().focusModels
-              const allModels = sharedPricing()?.models ?? []
+              // 优先用内存中的价格数据；若尚未抓取/为空，则回退到本地存储文件（上次抓取结果）
+              const live = sharedPricing()?.models
+              const allModels = (live && live.length > 0) ? live : loadPricingStore().current.models
               const modelOptions = allModels.map((m) => ({
                 title: `${cur.includes(m.id) ? "\u2611" : "\u2610"} ${m.name} (${m.pricing.input ?? "-"}/${m.pricing.output ?? "-"})`,
                 value: m.id,
