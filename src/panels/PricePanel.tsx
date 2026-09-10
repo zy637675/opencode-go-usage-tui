@@ -4,13 +4,14 @@ import type { JSX } from "@opentui/solid"
 import type { TuiPluginApi, TuiThemeCurrent } from "@opencode-ai/plugin/tui"
 import { loadConfig } from "../config"
 import type { LoadedConfig } from "../config"
-import { fetchPricing, comparePricing, loadPricingStore, updatePricingStore, PricingError } from "../pricing"
+import { comparePricing, loadPricingStore, updatePricingStore, PricingError } from "../pricing"
 import type { ModelPrice, PricingStore } from "../pricing"
+import { getPricingSource } from "../sources"
 import {
   configTick, sharedPricing, setSharedPricing, t, termCols, SIDEBAR_MIN_COLS,
   claimPricingPoll, setPricingBootTimer, setPricingPollTimer, getPricingPollTimer, releasePricingPoll,
 } from "../state"
-import { visualWidth, VERSION } from "../helpers"
+import { visualWidth, VERSION, toastTry } from "../helpers"
 import { usePanelBox, useThemeColors } from "../hooks"
 
 export function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi }): JSX.Element {
@@ -122,7 +123,7 @@ export function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi })
     priceController?.abort()
     priceController = new AbortController()
     try {
-      const data = await fetchPricing()
+      const data = await getPricingSource().fetch()
       const store = updatePricingStore(data)
       setSharedPricing(data)
       setPricingStore(store)
@@ -138,7 +139,7 @@ export function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi })
             m.get(c.modelId)!.add(cat)
           }
           setChangedModels(m)
-          props.api.toast({
+          toastTry(props.api, {
             variant: "info",
             title: t("priceChanged"),
             message: t("priceChangesSummary", {
@@ -193,6 +194,10 @@ export function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi })
     const gap = Math.max(1, gauge - used)
     return label + " ".repeat(gap) + value
   }
+
+  // 近期新增：历史记录（最近 10 次抓取）中出现过 added 的模型——即使不在关注列表也始终显示，
+  // 保证官方上新不会被关注过滤永久隐藏
+  const recentlyAdded = (id: string) => (pricingStore()?.history ?? []).some((h) => h.changes.some((c) => c.type === "added" && c.modelId === id))
 
   function renderLimitRow(m: ModelPrice) {
     const cats = changedModels().get(m.id)
@@ -337,14 +342,18 @@ export function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi })
             <text fg={colors().muted} selectable={false}>{t("priceLoading")}</text>
           }>
             {listReady() ? sharedPricing()!.models.filter((m) => {
-              // 关注列表：无列表显示全部；本次新增模型即使不在关注列表也始终显示（官方上新要可见）
+              // 关注列表：无列表显示全部；本次或近期新增的模型即使不在关注列表也始终显示
               return cfg().focusModels.length === 0
                 || cfg().focusModels.includes(m.id)
                 || changedModels().get(m.id)?.has("added") === true
+                || recentlyAdded(m.id)
             }).map((m) => renderLimitRow(m)) : null}
             <text fg={colors().muted} selectable={false}>
               {justify(t("priceUpdated"), new Date(sharedPricing()!.fetchTime).toLocaleTimeString())}
             </text>
+            <Show when={priceError()}>
+              <text fg={colors().error} selectable={false}>{priceError()}</text>
+            </Show>
             <Show when={pricingStore() && pricingStore()!.history.length > 0}>
               <text fg={colors().warning} selectable={false}>
                 {t("priceChangesSummary", {

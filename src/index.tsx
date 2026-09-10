@@ -15,7 +15,7 @@ import { kvTryGet, kvTrySet } from "./helpers"
 import { KV_PREFIX } from "./config"
 import { GoUsagePanel } from "./panels/GoUsagePanel"
 import { PricePanel } from "./panels/PricePanel"
-import { runConfigDialog, runLangDialog, runSettingsDialog } from "./ui/dialogs"
+import { runConfigDialog, runLangDialog, runSettingsDialog, runChangesDialog } from "./ui/dialogs"
 
 function createSidebarSlot(api: TuiPluginApi): TuiSlotPlugin {
   return {
@@ -40,8 +40,13 @@ function createPricingSlot(api: TuiPluginApi): TuiSlotPlugin {
 }
 
 const tui: TuiPlugin = async (api: TuiPluginApi) => {
-  api.slots.register(createSidebarSlot(api))
-  api.slots.register(createPricingSlot(api))
+  // 优雅降级：宿主插件 API 变化/缺失时不崩溃（仅跳过对应能力）
+  try {
+    if (typeof (api as any).slots?.register === "function") {
+      api.slots.register(createSidebarSlot(api))
+      api.slots.register(createPricingSlot(api))
+    }
+  } catch { /* 宿主 slots API 不可用则跳过 */ }
 
   // 恢复已保存的语言；若无则按系统检测
   const savedLang = kvTryGet(api, `${KV_PREFIX}.lang`) as LangCode | undefined
@@ -58,7 +63,8 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
     }, 1500)
   }
 
-  api.command?.register(() => [
+  try {
+    api.command?.register(() => [
     {
       title: t("cmdTitle"),
       value: "go-usage.config",
@@ -80,7 +86,15 @@ const tui: TuiPlugin = async (api: TuiPluginApi) => {
       slash: { name: "go-settings" },
       onSelect: (dialog) => runSettingsDialog(api, dialog),
     },
+    {
+      title: t("changesCmdTitle"),
+      value: "go-usage.changes",
+      description: t("changesCmdDesc"),
+      slash: { name: "go-changes" },
+      onSelect: (dialog) => runChangesDialog(api, dialog),
+    },
   ])
+  } catch { /* 命令 API 不可用则跳过 */ }
 }
 
 const mod: TuiPluginModule & { id: string } = {

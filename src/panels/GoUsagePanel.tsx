@@ -4,7 +4,7 @@ import type { JSX } from "@opentui/solid"
 import type { TuiPluginApi, TuiThemeCurrent } from "@opencode-ai/plugin/tui"
 import { loadConfig, WARN_THRESHOLD } from "../config"
 import type { LoadedConfig } from "../config"
-import { fetchUsage, fetchUsageBreakdown } from "../api"
+import { getUsageSource } from "../sources"
 import type { Usage, UsageBreakdown } from "../api"
 import { configTick, termCols, SIDEBAR_MIN_COLS, t } from "../state"
 import { formatReset, progressBar, visualWidth, VERSION } from "../helpers"
@@ -49,7 +49,7 @@ export function GoUsagePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi 
     const signal = abortController.signal
     isRefreshing = true
     try {
-      const u = await fetchUsage(cfg.workspaceId, cfg.authCookie, signal)
+      const u = await getUsageSource().fetchAggregate(cfg.workspaceId, cfg.authCookie, signal)
       if (signal.aborted) return false
       if (u === null) { setError(t("queryFailed")); return false }
       if (u.error === "cookie_expired") { setError(t("cookieExpired")); return false }
@@ -134,7 +134,7 @@ export function GoUsagePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi 
     const ctrl = new AbortController()
     breakdownAborts.add(ctrl)
     try {
-      const data = await fetchUsageBreakdown(cfg.workspaceId, cfg.authCookie, range, ctrl.signal)
+      const data = await getUsageSource().fetchBreakdown(cfg.workspaceId, cfg.authCookie, range, ctrl.signal)
       setModelUsage((prev) => ({ ...prev, [range]: data }))
     } finally {
       breakdownAborts.delete(ctrl)

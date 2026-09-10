@@ -1,5 +1,6 @@
 // OpenCode Go 数据接口封装（用量聚合 + 按模型明细）
 // 统一超时：所有请求走 fetchWithTimeout；外部 signal 用于卸载时联动中止
+import { loadConfig } from "./config"
 
 export interface Usage {
   rollingUsage: { usagePercent: number; resetInSec: number }
@@ -27,8 +28,12 @@ export interface UsageBreakdown {
 
 export const REQUEST_TIMEOUT = 10000
 
-const USAGE_AGG_ID = "c7389bd0e731f80f49593e5ee53835475f4e28594dd6bd83eb229bab753498cd"
-const USAGE_DETAILS_ID = "ba154d05c4028a885b8c753f9def7e45d87eb982e65fa8b14254cbe636168914"
+const DEFAULT_USAGE_ENDPOINT = "https://opencode.ai/_server"
+const DEFAULT_USAGE_AGG_ID = "c7389bd0e731f80f49593e5ee53835475f4e28594dd6bd83eb229bab753498cd"
+const DEFAULT_USAGE_DETAILS_ID = "ba154d05c4028a885b8c753f9def7e45d87eb982e65fa8b14254cbe636168914"
+
+const USAGE_AGG_ID = DEFAULT_USAGE_AGG_ID
+const USAGE_DETAILS_ID = DEFAULT_USAGE_DETAILS_ID
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
 
@@ -50,12 +55,12 @@ export async function fetchUsage(workspaceId: string, authCookie: string, signal
   if (!workspaceId || !authCookie) return { error: "not_configured" } as Usage
   try {
     const res = await fetchWithTimeout(
-      "https://opencode.ai/_server",
+      loadConfig().usageEndpoint || DEFAULT_USAGE_ENDPOINT,
       {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "x-server-id": USAGE_AGG_ID,
+          "x-server-id": loadConfig().usageServerId || USAGE_AGG_ID,
           "x-server-instance": "go-usage-tui",
           "cookie": `auth=${authCookie}`,
           "user-agent": UA,
@@ -100,12 +105,12 @@ export async function fetchUsageBreakdown(workspaceId: string, authCookie: strin
   const args = { t: { t: 9, i: 0, l: 2, a: [{ t: 1, s: workspaceId }, { t: 1, s: range }], o: 0 }, f: 31, m: [] }
   try {
     const res = await fetchWithTimeout(
-      "https://opencode.ai/_server",
+      loadConfig().usageEndpoint || DEFAULT_USAGE_ENDPOINT,
       {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "x-server-id": USAGE_DETAILS_ID,
+          "x-server-id": loadConfig().detailsServerId || USAGE_DETAILS_ID,
           "x-server-instance": "go-usage-tui",
           "cookie": `auth=${authCookie}`,
           "user-agent": UA,

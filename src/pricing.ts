@@ -1,9 +1,10 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs"
 import { join, dirname } from "node:path"
+import { loadConfig } from "./config"
 
 declare const process: { env: Record<string, string | undefined> } | undefined
 
-const DOCS_URL = "https://opencode.ai/docs/go"
+const DEFAULT_DOCS_URL = "https://opencode.ai/docs/go"
 const PRICING_DIR = process?.env?.OPENCODE_CONFIG_DIR
   || (process?.env?.USERPROFILE ? `${process.env.USERPROFILE}\\.config\\opencode` : "")
   || process?.env?.HOME + "/.config/opencode"
@@ -70,9 +71,12 @@ function cleanText(html: string): string {
 }
 
 function parsePrice(str: string): number | null {
-  const s = (str || "").replace(/[$\s]/g, "")
-  if (!s || s === "-" || s === "null" || s === "—" || s === "–") return null
-  const num = parseFloat(s.replace(/,/g, ""))
+  const s = (str || "").trim()
+  if (!s || /^(-|null|n\/a|—|–)$/i.test(s)) return null
+  // 容错：去掉货币符号/单位/文字，取第一个数值（支持 US$2.00、$0.15 /MTok、区间 0.15-0.30、千分位）
+  const m = s.replace(/,/g, "").match(/-?\d+(?:\.\d+)?/)
+  if (!m) return null
+  const num = parseFloat(m[0])
   return isNaN(num) ? null : num
 }
 
@@ -129,6 +133,25 @@ function tableHeaderText(tableHtml: string): string {
   return cells.join(" ").toLowerCase()
 }
 
+// 归一化表头标签：小写去非字母数字，便于按关键词匹配列
+function normLabel(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]/g, "")
+}
+
+// 返回首个「包含全部关键词」的表头列号；无则 -1
+function findCol(headers: string[], must: string[]): number {
+  return headers.findIndex((h) => must.every((k) => h.includes(k)))
+}
+
+// 依次尝试多组关键词（中英兜底），返回首个命中的列号
+function findColAny(headers: string[], groups: string[][]): number {
+  for (const must of groups) {
+    const i = findCol(headers, must)
+    if (i >= 0) return i
+  }
+  return -1
+}
+
 function extractLinks(html: string): string[] {
   const links: string[] = []
   const re = /<a[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi
@@ -152,37 +175,28 @@ export class PricingError extends Error {
   }
 }
 
-export async function fetchPricing(): Promise<PricingData> {
-  let res: Response
-  try {
-    res = await fetch(DOCS_URL, {
-      headers: {
-        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        "accept": "text/html",
-      },
-      signal: AbortSignal.timeout(15000),
-    })
-  } catch (e) {
-    throw new PricingError("network", `network: ${e instanceof Error ? e.message : String(e)}`)
-  }
-  if (!res.ok) throw new PricingError("http", `HTTP ${res.status}`)
-  const html = await res.text()
+// 纯解析函数：HTML → 模型数据（便于单元测试/快照回归）
+export function parsePricingHtml(html: string): PricingData {
   const tables = extractTables(html)
   if (tables.length < 4) throw new PricingError("format", "Required tables not found")
 
-  // 官方页面会前置 changelog 表，按表头内容识别目标表，避免依赖固定下标
-  const limitTable = tables.find((t) => /requests per 5 hour|per 5 hour request/.test(tableHeaderText(t)))
+  // 官方页面会前置 changelog 表，按表头内容识别目标表（中英兜底），避免依赖固定下标
+  const limitTable = tables.find((t) => {
+    const h = tableHeaderText(t)
+    return h.includes("requests per") || (h.includes("hour") && h.includes("week")) || (h.includes("小时") && h.includes("周"))
+  })
   const priceTable = tables.find((t) => {
     const h = tableHeaderText(t)
-    return h.includes("input") && h.includes("output") && h.includes("usage")
+    // 价格表含 Input/Output/Cached 列（中英兜底；末列名从 Usage 改成 Monthly limit）
+    return (h.includes("input") && h.includes("output") && h.includes("cached")) || (h.includes("输入") && h.includes("输出"))
   })
   const endpointTable = tables.find((t) => {
     const h = tableHeaderText(t)
-    return h.includes("endpoint") || h.includes("model id")
+    return h.includes("endpoint") || h.includes("model id") || h.includes("端点")
   })
   const retentionTable = tables.find((t) => {
     const h = tableHeaderText(t)
-    return h.includes("training") && h.includes("retention")
+    return (h.includes("training") && h.includes("retention")) || h.includes("保留")
   })
   if (!limitTable || !priceTable || !endpointTable || !retentionTable) {
     throw new PricingError("format", "Required tables not found")
@@ -193,9 +207,30 @@ export async function fetchPricing(): Promise<PricingData> {
   const endpointRows = extractRows(endpointTable)
   const retentionRows = extractRows(retentionTable)
 
+  // 表头 → 列号映射（按列名定位，免疫列顺序变化/插列/改列名）
+  const ph = (priceRows[0] ?? []).map(normLabel)
+  const lh = (limitRows[0] ?? []).map(normLabel)
+  const pNameIdx = findColAny(ph, [["model"], ["模型"]])
+  const pName = pNameIdx >= 0 ? pNameIdx : 0
+  const pInput = findColAny(ph, [["input"], ["输入"]])
+  const pOutput = findColAny(ph, [["output"], ["输出"]])
+  const pRead = findColAny(ph, [["cached", "read"], ["缓存", "读"], ["read"]])
+  const pWrite = findColAny(ph, [["cached", "write"], ["缓存", "写"], ["write"]])
+  const pCapRaw = findColAny(ph, [["usage"], ["monthlylimit"], ["limit"], ["限额"]])
+  const pCap = pCapRaw >= 0 ? pCapRaw : 5
+  const lNameIdx = findColAny(lh, [["model"], ["模型"]])
+  const lName = lNameIdx >= 0 ? lNameIdx : 0
+  const l5Raw = findColAny(lh, [["5"]])
+  const l5 = l5Raw >= 0 ? l5Raw : 1
+  const lWeekRaw = findColAny(lh, [["week"], ["周"]])
+  const lWeek = lWeekRaw >= 0 ? lWeekRaw : 2
+  const lMonthRaw = findColAny(lh, [["month"], ["月"]])
+  const lMonth = lMonthRaw >= 0 ? lMonthRaw : 3
+  if (pInput < 0 || pOutput < 0) throw new PricingError("format", "price columns not found")
+
   const limitMap = new Map<string, string[]>()
   for (const row of limitRows.slice(1)) {
-    if (row.length >= 4) limitMap.set(normalizeName(row[0]), row)
+    if (row.length > lName) limitMap.set(normalizeName(row[lName]), row)
   }
   const endpointMap = new Map<string, string[]>()
   for (const row of endpointRows.slice(1)) {
@@ -209,9 +244,10 @@ export async function fetchPricing(): Promise<PricingData> {
   // 解析价格行：按基名分组保留变体（价格信息）
   interface RawRow { baseName: string; variant: string; row: string[] }
   const priceGroupMap = new Map<string, RawRow[]>()
+  const priceMaxCol = Math.max(pName, pInput, pOutput, pRead, pWrite)
   for (const row of priceRows.slice(1)) {
-    if (row.length < 5) continue
-    const rawName = row[0]
+    if (row.length <= priceMaxCol) continue
+    const rawName = row[pName]
     const m = rawName.match(/^(.*?)\s*[（(]\s*([^（()]*?)\s*[)）]\s*$/)
     const baseName = m ? m[1].trim() : rawName.trim()
     const variant = m ? m[2].trim() : ""
@@ -221,11 +257,11 @@ export async function fetchPricing(): Promise<PricingData> {
   }
 
   // 以限额表为准构建模型列表（限额表是权威的当前模型来源）
-  // 同一个 normalizeName(key) 只保留一个模型，若限额表出现分档行则合并 variants，避免重复
   const modelMap = new Map<string, ModelPrice>()
+  const limitMaxCol = Math.max(lName, l5, lWeek, lMonth)
   for (const row of limitRows.slice(1)) {
-    if (row.length < 4) continue
-    const name = row[0]
+    if (row.length <= limitMaxCol) continue
+    const name = row[lName]
     const key = normalizeName(name)
     const id = generateId(name)
     const group = priceGroupMap.get(key)
@@ -235,10 +271,10 @@ export async function fetchPricing(): Promise<PricingData> {
     const variants = (group ?? []).map((g) => ({
       label: g.variant || "default",
       pricing: {
-        input: parsePrice(g.row[1]),
-        output: parsePrice(g.row[2]),
-        cachedRead: parsePrice(g.row[3]),
-        cachedWrite: g.row.length > 4 ? parsePrice(g.row[4]) : null,
+        input: parsePrice(g.row[pInput]),
+        output: parsePrice(g.row[pOutput]),
+        cachedRead: pRead >= 0 ? parsePrice(g.row[pRead]) : null,
+        cachedWrite: pWrite >= 0 ? parsePrice(g.row[pWrite]) : null,
       },
     }))
 
@@ -258,11 +294,11 @@ export async function fetchPricing(): Promise<PricingData> {
         cachedWrite: variants.length === 1 ? variants[0].pricing.cachedWrite : (allWrites.length ? Math.min(...allWrites) : null),
       },
       limits: {
-        fiveHour: parseCount(row[1]),
-        weekly: parseCount(row[2]),
-        monthly: parseCount(row[3]),
+        fiveHour: parseCount(row[l5]),
+        weekly: parseCount(row[lWeek]),
+        monthly: parseCount(row[lMonth]),
       },
-      usageLimit: group && group[0].row.length > 5 ? parsePrice(group[0].row[5]) : null,
+      usageLimit: group && pCap >= 0 && group[0].row.length > pCap ? parsePrice(group[0].row[pCap]) : null,
       endpoint: endpointRow ? (extractLinks(endpointRow.join(" "))[0] || "") : "",
       sdk: endpointRow ? (endpointRow[3] || "") : "",
       training: retentionRow ? (retentionRow[1] || "") : "",
@@ -282,8 +318,37 @@ export async function fetchPricing(): Promise<PricingData> {
     }
   }
   const models = [...modelMap.values()]
+  // 合理性校验：解析出 0 个模型视为结构变更（保留上次数据，不覆盖）
+  if (models.length === 0) throw new PricingError("format", "no models parsed")
 
   return { fetchTime: new Date().toISOString(), models }
+}
+
+export async function fetchPricing(): Promise<PricingData> {
+  const docsUrl = loadConfig().docsUrl || DEFAULT_DOCS_URL
+  let res: Response
+  try {
+    res = await fetch(docsUrl, {
+      headers: {
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "accept": "text/html",
+      },
+      signal: AbortSignal.timeout(15000),
+    })
+  } catch (e) {
+    throw new PricingError("network", `network: ${e instanceof Error ? e.message : String(e)}`)
+  }
+  if (!res.ok) throw new PricingError("http", `HTTP ${res.status}`)
+  const html = await res.text()
+  try {
+    return parsePricingHtml(html)
+  } catch (e) {
+    // 结构变更时归档原始 HTML，便于排查/更新解析
+    if (e instanceof PricingError && e.kind === "format") {
+      try { writeFileSync(join(PRICING_DIR, "go-pricing-last.html"), html, "utf8") } catch { /* 忽略 */ }
+    }
+    throw e
+  }
 }
 
 export function comparePricing(oldData: PricingData | null, newData: PricingData): PricingCompareResult {
@@ -387,14 +452,16 @@ export function updatePricingStore(newData: PricingData): PricingStore {
   const store = loadPricingStore()
   const compare = comparePricing(store.current.models.length > 0 ? store.current : null, newData)
   const prev = store.current
+  // 仅记录"有变化"的抓取，避免无变化条目占用历史槽位、把真实变化挤掉
+  const history = compare.changes.length > 0
+    ? [{ fetchTime: newData.fetchTime, changes: compare.changes, summary: compare.summary }, ...store.history]
+        .slice(0, Math.max(1, loadConfig().historyLimit || 50))
+    : store.history
   const newStore: PricingStore = {
     lastFetch: newData.fetchTime,
     current: newData,
     previous: prev.models.length > 0 ? prev : null,
-    history: [
-      { fetchTime: newData.fetchTime, changes: compare.changes, summary: compare.summary },
-      ...store.history,
-    ].slice(0, 10),
+    history,
   }
   savePricingStore(newStore)
   return newStore

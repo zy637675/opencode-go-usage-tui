@@ -94,6 +94,8 @@ var ZH_T = {
   focusAllTitle: "\u5168\u90E8\u663E\u793A\uFF08\u5DF2\u9009 {n}\uFF09",
   settingsTitle: "Go \u7528\u91CF\u8BBE\u7F6E",
   settingsDesc: "\u5173\u6CE8\u6A21\u578B\u3001\u5237\u65B0\u95F4\u9694\u8BBE\u7F6E",
+  changesCmdTitle: "Go \u7528\u91CF: \u53D8\u5316\u8BB0\u5F55",
+  changesCmdDesc: "\u67E5\u770B\u4EF7\u683C/\u9650\u989D\u7684\u5386\u6B21\u53D8\u5316",
   settingsFocus: "\u5173\u6CE8\u7684\u6A21\u578B",
   settingsRefresh: "\u5237\u65B0\u95F4\u9694 (\u79D2)",
   settingsRefreshUsage: "\u7528\u91CF\u5237\u65B0\u95F4\u9694 (\u79D2)",
@@ -196,6 +198,8 @@ var EN_T = {
   focusAllTitle: "Show all ({n} selected)",
   settingsTitle: "Go Usage Settings",
   settingsDesc: "Focused models, refresh interval settings",
+  changesCmdTitle: "Go Usage: Change log",
+  changesCmdDesc: "View past price/limit changes",
   settingsFocus: "Focused models",
   settingsRefresh: "Refresh interval (sec)",
   settingsRefreshUsage: "Usage refresh interval (sec)",
@@ -285,7 +289,7 @@ try {
 }
 
 // src/helpers.ts
-var VERSION = "1.3.9";
+var VERSION = "1.4.0";
 function formatReset(sec) {
   if (sec <= 0) return t("resetDone");
   const d = Math.floor(sec / 86400);
@@ -339,6 +343,12 @@ function kvTrySet(api, key, val) {
   } catch {
   }
 }
+function toastTry(api, opts) {
+  try {
+    api.ui?.toast?.(opts);
+  } catch {
+  }
+}
 
 // src/config.ts
 import { readFileSync, writeFileSync, mkdirSync, renameSync, existsSync } from "node:fs";
@@ -387,30 +397,26 @@ function readJsonFile(file) {
 function loadConfig() {
   const env = process?.env ?? {};
   const fileCfg = readJsonFile(CONFIG_FILE) ?? {};
+  const common = {
+    usagePanel: fileCfg.ui?.usage_panel ?? true,
+    pricePanel: fileCfg.ui?.price_panel ?? true,
+    focusModels: fileCfg.focus_models ?? [],
+    refreshIntervalMs: (fileCfg.refresh_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3)) * 1e3,
+    pricingIntervalMs: (fileCfg.pricing_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3 * 30)) * 1e3,
+    usageServerId: env.OPENCODE_GO_USAGE_SERVER_ID || fileCfg.usage_server_id || "",
+    detailsServerId: env.OPENCODE_GO_DETAILS_SERVER_ID || fileCfg.details_server_id || "",
+    docsUrl: env.OPENCODE_GO_DOCS_URL || fileCfg.docs_url || "",
+    usageEndpoint: env.OPENCODE_GO_USAGE_ENDPOINT || fileCfg.usage_endpoint || "",
+    historyLimit: Number(env.OPENCODE_GO_HISTORY_LIMIT ?? fileCfg.history_limit ?? 50)
+  };
   if (env.OPENCODE_GO_AUTH_COOKIE) {
-    return {
-      workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "",
-      authCookie: env.OPENCODE_GO_AUTH_COOKIE,
-      usagePanel: fileCfg.ui?.usage_panel ?? true,
-      pricePanel: fileCfg.ui?.price_panel ?? true,
-      focusModels: fileCfg.focus_models ?? [],
-      refreshIntervalMs: (fileCfg.refresh_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3)) * 1e3,
-      pricingIntervalMs: (fileCfg.pricing_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3 * 30)) * 1e3
-    };
+    return { workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "", authCookie: env.OPENCODE_GO_AUTH_COOKIE, ...common };
   }
   try {
     if (existsSync(COOKIE_ENC_FILE)) {
       const cookie = decryptText(readFileSync(COOKIE_ENC_FILE, "utf8"));
       if (cookie) {
-        return {
-          workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "",
-          authCookie: cookie,
-          usagePanel: fileCfg.ui?.usage_panel ?? true,
-          pricePanel: fileCfg.ui?.price_panel ?? true,
-          focusModels: fileCfg.focus_models ?? [],
-          refreshIntervalMs: (fileCfg.refresh_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3)) * 1e3,
-          pricingIntervalMs: (fileCfg.pricing_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3 * 30)) * 1e3
-        };
+        return { workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "", authCookie: cookie, ...common };
       }
     }
   } catch {
@@ -437,25 +443,9 @@ function loadConfig() {
       if (existsSync(COOKIE_PLAIN_FILE)) renameSync(COOKIE_PLAIN_FILE, COOKIE_PLAIN_FILE + ".bak");
     } catch {
     }
-    return {
-      workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "",
-      authCookie: legacyCookie,
-      usagePanel: fileCfg.ui?.usage_panel ?? true,
-      pricePanel: fileCfg.ui?.price_panel ?? true,
-      focusModels: fileCfg.focus_models ?? [],
-      refreshIntervalMs: (fileCfg.refresh_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3)) * 1e3,
-      pricingIntervalMs: (fileCfg.pricing_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3 * 30)) * 1e3
-    };
+    return { workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "", authCookie: legacyCookie, ...common };
   }
-  return {
-    workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "",
-    authCookie: "",
-    usagePanel: fileCfg.ui?.usage_panel ?? true,
-    pricePanel: fileCfg.ui?.price_panel ?? true,
-    focusModels: fileCfg.focus_models ?? [],
-    refreshIntervalMs: (fileCfg.refresh_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3)) * 1e3,
-    pricingIntervalMs: (fileCfg.pricing_interval_sec ?? Math.round(CHECK_INTERVAL / 1e3 * 30)) * 1e3
-  };
+  return { workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "", authCookie: "", ...common };
 }
 function saveConfig(patch) {
   const fileCfg = readJsonFile(CONFIG_FILE) ?? {};
@@ -504,8 +494,11 @@ import { createSignal as createSignal3, createEffect as createEffect2, onMount, 
 
 // src/api.ts
 var REQUEST_TIMEOUT = 1e4;
-var USAGE_AGG_ID = "c7389bd0e731f80f49593e5ee53835475f4e28594dd6bd83eb229bab753498cd";
-var USAGE_DETAILS_ID = "ba154d05c4028a885b8c753f9def7e45d87eb982e65fa8b14254cbe636168914";
+var DEFAULT_USAGE_ENDPOINT = "https://opencode.ai/_server";
+var DEFAULT_USAGE_AGG_ID = "c7389bd0e731f80f49593e5ee53835475f4e28594dd6bd83eb229bab753498cd";
+var DEFAULT_USAGE_DETAILS_ID = "ba154d05c4028a885b8c753f9def7e45d87eb982e65fa8b14254cbe636168914";
+var USAGE_AGG_ID = DEFAULT_USAGE_AGG_ID;
+var USAGE_DETAILS_ID = DEFAULT_USAGE_DETAILS_ID;
 var UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
 async function fetchWithTimeout(url, opts, ms, externalSignal) {
   const ctrl = new AbortController();
@@ -524,12 +517,12 @@ async function fetchUsage(workspaceId, authCookie, signal) {
   if (!workspaceId || !authCookie) return { error: "not_configured" };
   try {
     const res = await fetchWithTimeout(
-      "https://opencode.ai/_server",
+      loadConfig().usageEndpoint || DEFAULT_USAGE_ENDPOINT,
       {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "x-server-id": USAGE_AGG_ID,
+          "x-server-id": loadConfig().usageServerId || USAGE_AGG_ID,
           "x-server-instance": "go-usage-tui",
           "cookie": `auth=${authCookie}`,
           "user-agent": UA
@@ -570,12 +563,12 @@ async function fetchUsageBreakdown(workspaceId, authCookie, range, signal) {
   const args = { t: { t: 9, i: 0, l: 2, a: [{ t: 1, s: workspaceId }, { t: 1, s: range }], o: 0 }, f: 31, m: [] };
   try {
     const res = await fetchWithTimeout(
-      "https://opencode.ai/_server",
+      loadConfig().usageEndpoint || DEFAULT_USAGE_ENDPOINT,
       {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "x-server-id": USAGE_DETAILS_ID,
+          "x-server-id": loadConfig().detailsServerId || USAGE_DETAILS_ID,
           "x-server-instance": "go-usage-tui",
           "cookie": `auth=${authCookie}`,
           "user-agent": UA
@@ -626,6 +619,379 @@ async function fetchUsageBreakdown(workspaceId, authCookie, range, signal) {
   } catch {
     return null;
   }
+}
+
+// src/pricing.ts
+import { readFileSync as readFileSync2, writeFileSync as writeFileSync2, mkdirSync as mkdirSync2 } from "node:fs";
+import { join as join2, dirname as dirname2 } from "node:path";
+var DEFAULT_DOCS_URL = "https://opencode.ai/docs/go";
+var PRICING_DIR = process?.env?.OPENCODE_CONFIG_DIR || (process?.env?.USERPROFILE ? `${process.env.USERPROFILE}\\.config\\opencode` : "") || process?.env?.HOME + "/.config/opencode";
+var PRICING_FILE = join2(PRICING_DIR, "go-pricing-data.json");
+function cleanText(html) {
+  return html.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ").replace(/&#x27;|&#39;/g, "'").trim();
+}
+function parsePrice(str) {
+  const s = (str || "").trim();
+  if (!s || /^(-|null|n\/a|—|–)$/i.test(s)) return null;
+  const m = s.replace(/,/g, "").match(/-?\d+(?:\.\d+)?/);
+  if (!m) return null;
+  const num = parseFloat(m[0]);
+  return isNaN(num) ? null : num;
+}
+function parseCount(str) {
+  const s = (str || "").replace(/[,\s]/g, "");
+  if (!s || s === "-" || s === "\u2014" || s === "\u2013") return 0;
+  const m = s.match(/^([\d.]+)k$/i);
+  if (m) return Math.round(parseFloat(m[1]) * 1e3);
+  const num = parseInt(s, 10);
+  return isNaN(num) ? 0 : num;
+}
+function normalizeName(name) {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+function generateId(name) {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+function extractTables(html) {
+  const tables = [];
+  const re = /<table[^>]*>([\s\S]*?)<\/table>/gi;
+  let m;
+  while ((m = re.exec(html)) !== null) tables.push(m[1]);
+  return tables;
+}
+function extractRows(tableHtml) {
+  const rows = [];
+  const rowRe = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
+  let rm;
+  while ((rm = rowRe.exec(tableHtml)) !== null) {
+    const cells = [];
+    const cellRe = /<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi;
+    let cm;
+    while ((cm = cellRe.exec(rm[1])) !== null) cells.push(cleanText(cm[1]));
+    if (cells.length > 0) rows.push(cells);
+  }
+  return rows;
+}
+function tableHeaderText(tableHtml) {
+  const m = tableHtml.match(/<tr[^>]*>([\s\S]*?)<\/tr>/i);
+  if (!m) return "";
+  const cells = [];
+  const cellRe = /<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi;
+  let cm;
+  while ((cm = cellRe.exec(m[1])) !== null) cells.push(cleanText(cm[1]));
+  return cells.join(" ").toLowerCase();
+}
+function normLabel(s) {
+  return s.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+function findCol(headers, must) {
+  return headers.findIndex((h) => must.every((k) => h.includes(k)));
+}
+function findColAny(headers, groups) {
+  for (const must of groups) {
+    const i = findCol(headers, must);
+    if (i >= 0) return i;
+  }
+  return -1;
+}
+function extractLinks(html) {
+  const links = [];
+  const re = /<a[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = re.exec(html)) !== null) {
+    const href = m[1];
+    if (href.startsWith("http") || href.startsWith("/")) links.push(href);
+  }
+  return links;
+}
+var PricingError = class extends Error {
+  kind;
+  constructor(kind, message) {
+    super(message);
+    this.kind = kind;
+    this.name = "PricingError";
+  }
+};
+function parsePricingHtml(html) {
+  const tables = extractTables(html);
+  if (tables.length < 4) throw new PricingError("format", "Required tables not found");
+  const limitTable = tables.find((t2) => {
+    const h = tableHeaderText(t2);
+    return h.includes("requests per") || h.includes("hour") && h.includes("week") || h.includes("\u5C0F\u65F6") && h.includes("\u5468");
+  });
+  const priceTable = tables.find((t2) => {
+    const h = tableHeaderText(t2);
+    return h.includes("input") && h.includes("output") && h.includes("cached") || h.includes("\u8F93\u5165") && h.includes("\u8F93\u51FA");
+  });
+  const endpointTable = tables.find((t2) => {
+    const h = tableHeaderText(t2);
+    return h.includes("endpoint") || h.includes("model id") || h.includes("\u7AEF\u70B9");
+  });
+  const retentionTable = tables.find((t2) => {
+    const h = tableHeaderText(t2);
+    return h.includes("training") && h.includes("retention") || h.includes("\u4FDD\u7559");
+  });
+  if (!limitTable || !priceTable || !endpointTable || !retentionTable) {
+    throw new PricingError("format", "Required tables not found");
+  }
+  const priceRows = extractRows(priceTable);
+  const limitRows = extractRows(limitTable);
+  const endpointRows = extractRows(endpointTable);
+  const retentionRows = extractRows(retentionTable);
+  const ph = (priceRows[0] ?? []).map(normLabel);
+  const lh = (limitRows[0] ?? []).map(normLabel);
+  const pNameIdx = findColAny(ph, [["model"], ["\u6A21\u578B"]]);
+  const pName = pNameIdx >= 0 ? pNameIdx : 0;
+  const pInput = findColAny(ph, [["input"], ["\u8F93\u5165"]]);
+  const pOutput = findColAny(ph, [["output"], ["\u8F93\u51FA"]]);
+  const pRead = findColAny(ph, [["cached", "read"], ["\u7F13\u5B58", "\u8BFB"], ["read"]]);
+  const pWrite = findColAny(ph, [["cached", "write"], ["\u7F13\u5B58", "\u5199"], ["write"]]);
+  const pCapRaw = findColAny(ph, [["usage"], ["monthlylimit"], ["limit"], ["\u9650\u989D"]]);
+  const pCap = pCapRaw >= 0 ? pCapRaw : 5;
+  const lNameIdx = findColAny(lh, [["model"], ["\u6A21\u578B"]]);
+  const lName = lNameIdx >= 0 ? lNameIdx : 0;
+  const l5Raw = findColAny(lh, [["5"]]);
+  const l5 = l5Raw >= 0 ? l5Raw : 1;
+  const lWeekRaw = findColAny(lh, [["week"], ["\u5468"]]);
+  const lWeek = lWeekRaw >= 0 ? lWeekRaw : 2;
+  const lMonthRaw = findColAny(lh, [["month"], ["\u6708"]]);
+  const lMonth = lMonthRaw >= 0 ? lMonthRaw : 3;
+  if (pInput < 0 || pOutput < 0) throw new PricingError("format", "price columns not found");
+  const limitMap = /* @__PURE__ */ new Map();
+  for (const row of limitRows.slice(1)) {
+    if (row.length > lName) limitMap.set(normalizeName(row[lName]), row);
+  }
+  const endpointMap = /* @__PURE__ */ new Map();
+  for (const row of endpointRows.slice(1)) {
+    if (row.length >= 4) endpointMap.set(normalizeName(row[0]), row);
+  }
+  const retentionMap = /* @__PURE__ */ new Map();
+  for (const row of retentionRows.slice(1)) {
+    if (row.length >= 3) retentionMap.set(normalizeName(row[0]), row);
+  }
+  const priceGroupMap = /* @__PURE__ */ new Map();
+  const priceMaxCol = Math.max(pName, pInput, pOutput, pRead, pWrite);
+  for (const row of priceRows.slice(1)) {
+    if (row.length <= priceMaxCol) continue;
+    const rawName = row[pName];
+    const m = rawName.match(/^(.*?)\s*[（(]\s*([^（()]*?)\s*[)）]\s*$/);
+    const baseName = m ? m[1].trim() : rawName.trim();
+    const variant = m ? m[2].trim() : "";
+    const key = normalizeName(baseName);
+    if (!priceGroupMap.has(key)) priceGroupMap.set(key, []);
+    priceGroupMap.get(key).push({ baseName, variant, row });
+  }
+  const modelMap = /* @__PURE__ */ new Map();
+  const limitMaxCol = Math.max(lName, l5, lWeek, lMonth);
+  for (const row of limitRows.slice(1)) {
+    if (row.length <= limitMaxCol) continue;
+    const name = row[lName];
+    const key = normalizeName(name);
+    const id = generateId(name);
+    const group = priceGroupMap.get(key);
+    const endpointRow = endpointMap.get(key);
+    const retentionRow = retentionMap.get(key);
+    const variants = (group ?? []).map((g) => ({
+      label: g.variant || "default",
+      pricing: {
+        input: parsePrice(g.row[pInput]),
+        output: parsePrice(g.row[pOutput]),
+        cachedRead: pRead >= 0 ? parsePrice(g.row[pRead]) : null,
+        cachedWrite: pWrite >= 0 ? parsePrice(g.row[pWrite]) : null
+      }
+    }));
+    const allInputs = variants.map((v) => v.pricing.input).filter((v) => v !== null);
+    const allOutputs = variants.map((v) => v.pricing.output).filter((v) => v !== null);
+    const allReads = variants.map((v) => v.pricing.cachedRead).filter((v) => v !== null);
+    const allWrites = variants.map((v) => v.pricing.cachedWrite).filter((v) => v !== null);
+    const model = {
+      id,
+      name,
+      variants,
+      pricing: {
+        input: variants.length === 1 ? variants[0].pricing.input : allInputs.length ? Math.min(...allInputs) : null,
+        output: variants.length === 1 ? variants[0].pricing.output : allOutputs.length ? Math.min(...allOutputs) : null,
+        cachedRead: variants.length === 1 ? variants[0].pricing.cachedRead : allReads.length ? Math.min(...allReads) : null,
+        cachedWrite: variants.length === 1 ? variants[0].pricing.cachedWrite : allWrites.length ? Math.min(...allWrites) : null
+      },
+      limits: {
+        fiveHour: parseCount(row[l5]),
+        weekly: parseCount(row[lWeek]),
+        monthly: parseCount(row[lMonth])
+      },
+      usageLimit: group && pCap >= 0 && group[0].row.length > pCap ? parsePrice(group[0].row[pCap]) : null,
+      endpoint: endpointRow ? extractLinks(endpointRow.join(" "))[0] || "" : "",
+      sdk: endpointRow ? endpointRow[3] || "" : "",
+      training: retentionRow ? retentionRow[1] || "" : "",
+      retention: retentionRow ? retentionRow[2] || "" : ""
+    };
+    if (modelMap.has(key)) {
+      const existing = modelMap.get(key);
+      const merged = new Map(existing.variants.map((v) => [v.label, v]));
+      for (const v of model.variants) if (!merged.has(v.label)) merged.set(v.label, v);
+      const mv = [...merged.values()];
+      existing.variants = mv;
+      if (mv.length === 1) existing.pricing = mv[0].pricing;
+      modelMap.set(key, existing);
+    } else {
+      modelMap.set(key, model);
+    }
+  }
+  const models = [...modelMap.values()];
+  if (models.length === 0) throw new PricingError("format", "no models parsed");
+  return { fetchTime: (/* @__PURE__ */ new Date()).toISOString(), models };
+}
+async function fetchPricing() {
+  const docsUrl = loadConfig().docsUrl || DEFAULT_DOCS_URL;
+  let res;
+  try {
+    res = await fetch(docsUrl, {
+      headers: {
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "accept": "text/html"
+      },
+      signal: AbortSignal.timeout(15e3)
+    });
+  } catch (e) {
+    throw new PricingError("network", `network: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (!res.ok) throw new PricingError("http", `HTTP ${res.status}`);
+  const html = await res.text();
+  try {
+    return parsePricingHtml(html);
+  } catch (e) {
+    if (e instanceof PricingError && e.kind === "format") {
+      try {
+        writeFileSync2(join2(PRICING_DIR, "go-pricing-last.html"), html, "utf8");
+      } catch {
+      }
+    }
+    throw e;
+  }
+}
+function comparePricing(oldData, newData) {
+  const changes = [];
+  if (!oldData || oldData.models.length === 0) {
+    return {
+      hasChanges: true,
+      changes: newData.models.map((m) => ({ type: "added", modelId: m.id, modelName: m.name, newValue: m })),
+      summary: { total: newData.models.length, added: newData.models.length, removed: 0, priceChanges: 0, limitChanges: 0 }
+    };
+  }
+  const oldIndex = new Map(oldData.models.map((m) => [m.id, m]));
+  for (const newModel of newData.models) {
+    const oldModel = oldIndex.get(newModel.id);
+    if (!oldModel) {
+      changes.push({ type: "added", modelId: newModel.id, modelName: newModel.name, newValue: newModel });
+      continue;
+    }
+    const priceChanges = [];
+    const limitChanges = [];
+    for (const field of ["input", "output", "cachedRead", "cachedWrite"]) {
+      if (oldModel.pricing[field] !== newModel.pricing[field]) {
+        priceChanges.push({
+          field: `pricing.${field}`,
+          oldValue: oldModel.pricing[field],
+          newValue: newModel.pricing[field],
+          changeType: changeType(oldModel.pricing[field], newModel.pricing[field])
+        });
+      }
+    }
+    if (priceChanges.length > 0) {
+      changes.push({ type: "pricing", modelId: newModel.id, modelName: newModel.name, changes: priceChanges });
+    }
+    for (const field of ["fiveHour", "weekly", "monthly"]) {
+      if (oldModel.limits[field] !== newModel.limits[field]) {
+        limitChanges.push({
+          field: `limits.${field}`,
+          oldValue: oldModel.limits[field],
+          newValue: newModel.limits[field],
+          changeType: changeType(oldModel.limits[field], newModel.limits[field])
+        });
+      }
+    }
+    if (limitChanges.length > 0) {
+      changes.push({ type: "limits", modelId: newModel.id, modelName: newModel.name, changes: limitChanges });
+    }
+    if (oldModel.usageLimit !== newModel.usageLimit) {
+      changes.push({
+        type: "usageLimit",
+        modelId: newModel.id,
+        modelName: newModel.name,
+        changes: [{
+          field: "usageLimit",
+          oldValue: oldModel.usageLimit,
+          newValue: newModel.usageLimit,
+          changeType: changeType(oldModel.usageLimit, newModel.usageLimit)
+        }]
+      });
+    }
+    oldIndex.delete(newModel.id);
+  }
+  for (const [id, oldModel] of oldIndex) {
+    changes.push({ type: "removed", modelId: id, modelName: oldModel.name, oldValue: oldModel });
+  }
+  const summary = { total: changes.length, added: 0, removed: 0, priceChanges: 0, limitChanges: 0 };
+  for (const c of changes) {
+    if (c.type === "added") summary.added++;
+    else if (c.type === "removed") summary.removed++;
+    else if (c.type === "pricing") summary.priceChanges++;
+    else if (c.type === "limits" || c.type === "usageLimit") summary.limitChanges++;
+  }
+  return { hasChanges: changes.length > 0, changes, summary };
+}
+function changeType(oldVal, newVal) {
+  if (oldVal === null && newVal !== null) return "added";
+  if (oldVal !== null && newVal === null) return "removed";
+  if (newVal !== null && oldVal !== null && newVal > oldVal) return "increase";
+  if (newVal !== null && oldVal !== null && newVal < oldVal) return "decrease";
+  return "unchanged";
+}
+function loadPricingStore() {
+  try {
+    const data = JSON.parse(readFileSync2(PRICING_FILE, "utf8"));
+    if (data && Array.isArray(data.current?.models)) return data;
+  } catch {
+  }
+  return { lastFetch: "", current: { fetchTime: "", models: [] }, previous: null, history: [] };
+}
+function savePricingStore(store) {
+  try {
+    mkdirSync2(dirname2(PRICING_FILE), { recursive: true });
+    writeFileSync2(PRICING_FILE, JSON.stringify(store, null, 2), "utf8");
+  } catch {
+  }
+}
+function updatePricingStore(newData) {
+  const store = loadPricingStore();
+  const compare = comparePricing(store.current.models.length > 0 ? store.current : null, newData);
+  const prev = store.current;
+  const history = compare.changes.length > 0 ? [{ fetchTime: newData.fetchTime, changes: compare.changes, summary: compare.summary }, ...store.history].slice(0, Math.max(1, loadConfig().historyLimit || 50)) : store.history;
+  const newStore = {
+    lastFetch: newData.fetchTime,
+    current: newData,
+    previous: prev.models.length > 0 ? prev : null,
+    history
+  };
+  savePricingStore(newStore);
+  return newStore;
+}
+
+// src/sources.ts
+var serverRpcUsageSource = {
+  name: "server-rpc",
+  fetchAggregate: fetchUsage,
+  fetchBreakdown: fetchUsageBreakdown
+};
+var docsHtmlPricingSource = {
+  name: "docs-html",
+  fetch: fetchPricing
+};
+function getUsageSource() {
+  return serverRpcUsageSource;
+}
+function getPricingSource() {
+  return docsHtmlPricingSource;
 }
 
 // src/hooks.ts
@@ -723,7 +1089,7 @@ function GoUsagePanel(props) {
     const signal = abortController.signal;
     isRefreshing = true;
     try {
-      const u = await fetchUsage(cfg2.workspaceId, cfg2.authCookie, signal);
+      const u = await getUsageSource().fetchAggregate(cfg2.workspaceId, cfg2.authCookie, signal);
       if (signal.aborted) return false;
       if (u === null) {
         setError(t("queryFailed"));
@@ -814,7 +1180,7 @@ function GoUsagePanel(props) {
     const ctrl = new AbortController();
     breakdownAborts.add(ctrl);
     try {
-      const data = await fetchUsageBreakdown(cfg2.workspaceId, cfg2.authCookie, range, ctrl.signal);
+      const data = await getUsageSource().fetchBreakdown(cfg2.workspaceId, cfg2.authCookie, range, ctrl.signal);
       setModelUsage((prev) => ({
         ...prev,
         [range]: data
@@ -1148,312 +1514,6 @@ import { insert as _$insert2 } from "@opentui/solid";
 import { setProp as _$setProp2 } from "@opentui/solid";
 import { createElement as _$createElement2 } from "@opentui/solid";
 import { createSignal as createSignal4, createEffect as createEffect3, onMount as onMount2, onCleanup as onCleanup3, Show as Show2, untrack } from "solid-js";
-
-// src/pricing.ts
-import { readFileSync as readFileSync2, writeFileSync as writeFileSync2, mkdirSync as mkdirSync2 } from "node:fs";
-import { join as join2, dirname as dirname2 } from "node:path";
-var DOCS_URL = "https://opencode.ai/docs/go";
-var PRICING_DIR = process?.env?.OPENCODE_CONFIG_DIR || (process?.env?.USERPROFILE ? `${process.env.USERPROFILE}\\.config\\opencode` : "") || process?.env?.HOME + "/.config/opencode";
-var PRICING_FILE = join2(PRICING_DIR, "go-pricing-data.json");
-function cleanText(html) {
-  return html.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ").replace(/&#x27;|&#39;/g, "'").trim();
-}
-function parsePrice(str) {
-  const s = (str || "").replace(/[$\s]/g, "");
-  if (!s || s === "-" || s === "null" || s === "\u2014" || s === "\u2013") return null;
-  const num = parseFloat(s.replace(/,/g, ""));
-  return isNaN(num) ? null : num;
-}
-function parseCount(str) {
-  const s = (str || "").replace(/[,\s]/g, "");
-  if (!s || s === "-" || s === "\u2014" || s === "\u2013") return 0;
-  const m = s.match(/^([\d.]+)k$/i);
-  if (m) return Math.round(parseFloat(m[1]) * 1e3);
-  const num = parseInt(s, 10);
-  return isNaN(num) ? 0 : num;
-}
-function normalizeName(name) {
-  return name.toLowerCase().replace(/[^a-z0-9]/g, "");
-}
-function generateId(name) {
-  return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-}
-function extractTables(html) {
-  const tables = [];
-  const re = /<table[^>]*>([\s\S]*?)<\/table>/gi;
-  let m;
-  while ((m = re.exec(html)) !== null) tables.push(m[1]);
-  return tables;
-}
-function extractRows(tableHtml) {
-  const rows = [];
-  const rowRe = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
-  let rm;
-  while ((rm = rowRe.exec(tableHtml)) !== null) {
-    const cells = [];
-    const cellRe = /<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi;
-    let cm;
-    while ((cm = cellRe.exec(rm[1])) !== null) cells.push(cleanText(cm[1]));
-    if (cells.length > 0) rows.push(cells);
-  }
-  return rows;
-}
-function tableHeaderText(tableHtml) {
-  const m = tableHtml.match(/<tr[^>]*>([\s\S]*?)<\/tr>/i);
-  if (!m) return "";
-  const cells = [];
-  const cellRe = /<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi;
-  let cm;
-  while ((cm = cellRe.exec(m[1])) !== null) cells.push(cleanText(cm[1]));
-  return cells.join(" ").toLowerCase();
-}
-function extractLinks(html) {
-  const links = [];
-  const re = /<a[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi;
-  let m;
-  while ((m = re.exec(html)) !== null) {
-    const href = m[1];
-    if (href.startsWith("http") || href.startsWith("/")) links.push(href);
-  }
-  return links;
-}
-var PricingError = class extends Error {
-  kind;
-  constructor(kind, message) {
-    super(message);
-    this.kind = kind;
-    this.name = "PricingError";
-  }
-};
-async function fetchPricing() {
-  let res;
-  try {
-    res = await fetch(DOCS_URL, {
-      headers: {
-        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        "accept": "text/html"
-      },
-      signal: AbortSignal.timeout(15e3)
-    });
-  } catch (e) {
-    throw new PricingError("network", `network: ${e instanceof Error ? e.message : String(e)}`);
-  }
-  if (!res.ok) throw new PricingError("http", `HTTP ${res.status}`);
-  const html = await res.text();
-  const tables = extractTables(html);
-  if (tables.length < 4) throw new PricingError("format", "Required tables not found");
-  const limitTable = tables.find((t2) => /requests per 5 hour|per 5 hour request/.test(tableHeaderText(t2)));
-  const priceTable = tables.find((t2) => {
-    const h = tableHeaderText(t2);
-    return h.includes("input") && h.includes("output") && h.includes("usage");
-  });
-  const endpointTable = tables.find((t2) => {
-    const h = tableHeaderText(t2);
-    return h.includes("endpoint") || h.includes("model id");
-  });
-  const retentionTable = tables.find((t2) => {
-    const h = tableHeaderText(t2);
-    return h.includes("training") && h.includes("retention");
-  });
-  if (!limitTable || !priceTable || !endpointTable || !retentionTable) {
-    throw new PricingError("format", "Required tables not found");
-  }
-  const priceRows = extractRows(priceTable);
-  const limitRows = extractRows(limitTable);
-  const endpointRows = extractRows(endpointTable);
-  const retentionRows = extractRows(retentionTable);
-  const limitMap = /* @__PURE__ */ new Map();
-  for (const row of limitRows.slice(1)) {
-    if (row.length >= 4) limitMap.set(normalizeName(row[0]), row);
-  }
-  const endpointMap = /* @__PURE__ */ new Map();
-  for (const row of endpointRows.slice(1)) {
-    if (row.length >= 4) endpointMap.set(normalizeName(row[0]), row);
-  }
-  const retentionMap = /* @__PURE__ */ new Map();
-  for (const row of retentionRows.slice(1)) {
-    if (row.length >= 3) retentionMap.set(normalizeName(row[0]), row);
-  }
-  const priceGroupMap = /* @__PURE__ */ new Map();
-  for (const row of priceRows.slice(1)) {
-    if (row.length < 5) continue;
-    const rawName = row[0];
-    const m = rawName.match(/^(.*?)\s*[（(]\s*([^（()]*?)\s*[)）]\s*$/);
-    const baseName = m ? m[1].trim() : rawName.trim();
-    const variant = m ? m[2].trim() : "";
-    const key = normalizeName(baseName);
-    if (!priceGroupMap.has(key)) priceGroupMap.set(key, []);
-    priceGroupMap.get(key).push({ baseName, variant, row });
-  }
-  const modelMap = /* @__PURE__ */ new Map();
-  for (const row of limitRows.slice(1)) {
-    if (row.length < 4) continue;
-    const name = row[0];
-    const key = normalizeName(name);
-    const id = generateId(name);
-    const group = priceGroupMap.get(key);
-    const endpointRow = endpointMap.get(key);
-    const retentionRow = retentionMap.get(key);
-    const variants = (group ?? []).map((g) => ({
-      label: g.variant || "default",
-      pricing: {
-        input: parsePrice(g.row[1]),
-        output: parsePrice(g.row[2]),
-        cachedRead: parsePrice(g.row[3]),
-        cachedWrite: g.row.length > 4 ? parsePrice(g.row[4]) : null
-      }
-    }));
-    const allInputs = variants.map((v) => v.pricing.input).filter((v) => v !== null);
-    const allOutputs = variants.map((v) => v.pricing.output).filter((v) => v !== null);
-    const allReads = variants.map((v) => v.pricing.cachedRead).filter((v) => v !== null);
-    const allWrites = variants.map((v) => v.pricing.cachedWrite).filter((v) => v !== null);
-    const model = {
-      id,
-      name,
-      variants,
-      pricing: {
-        input: variants.length === 1 ? variants[0].pricing.input : allInputs.length ? Math.min(...allInputs) : null,
-        output: variants.length === 1 ? variants[0].pricing.output : allOutputs.length ? Math.min(...allOutputs) : null,
-        cachedRead: variants.length === 1 ? variants[0].pricing.cachedRead : allReads.length ? Math.min(...allReads) : null,
-        cachedWrite: variants.length === 1 ? variants[0].pricing.cachedWrite : allWrites.length ? Math.min(...allWrites) : null
-      },
-      limits: {
-        fiveHour: parseCount(row[1]),
-        weekly: parseCount(row[2]),
-        monthly: parseCount(row[3])
-      },
-      usageLimit: group && group[0].row.length > 5 ? parsePrice(group[0].row[5]) : null,
-      endpoint: endpointRow ? extractLinks(endpointRow.join(" "))[0] || "" : "",
-      sdk: endpointRow ? endpointRow[3] || "" : "",
-      training: retentionRow ? retentionRow[1] || "" : "",
-      retention: retentionRow ? retentionRow[2] || "" : ""
-    };
-    if (modelMap.has(key)) {
-      const existing = modelMap.get(key);
-      const merged = new Map(existing.variants.map((v) => [v.label, v]));
-      for (const v of model.variants) if (!merged.has(v.label)) merged.set(v.label, v);
-      const mv = [...merged.values()];
-      existing.variants = mv;
-      if (mv.length === 1) existing.pricing = mv[0].pricing;
-      modelMap.set(key, existing);
-    } else {
-      modelMap.set(key, model);
-    }
-  }
-  const models = [...modelMap.values()];
-  return { fetchTime: (/* @__PURE__ */ new Date()).toISOString(), models };
-}
-function comparePricing(oldData, newData) {
-  const changes = [];
-  if (!oldData || oldData.models.length === 0) {
-    return {
-      hasChanges: true,
-      changes: newData.models.map((m) => ({ type: "added", modelId: m.id, modelName: m.name, newValue: m })),
-      summary: { total: newData.models.length, added: newData.models.length, removed: 0, priceChanges: 0, limitChanges: 0 }
-    };
-  }
-  const oldIndex = new Map(oldData.models.map((m) => [m.id, m]));
-  for (const newModel of newData.models) {
-    const oldModel = oldIndex.get(newModel.id);
-    if (!oldModel) {
-      changes.push({ type: "added", modelId: newModel.id, modelName: newModel.name, newValue: newModel });
-      continue;
-    }
-    const priceChanges = [];
-    const limitChanges = [];
-    for (const field of ["input", "output", "cachedRead", "cachedWrite"]) {
-      if (oldModel.pricing[field] !== newModel.pricing[field]) {
-        priceChanges.push({
-          field: `pricing.${field}`,
-          oldValue: oldModel.pricing[field],
-          newValue: newModel.pricing[field],
-          changeType: changeType(oldModel.pricing[field], newModel.pricing[field])
-        });
-      }
-    }
-    if (priceChanges.length > 0) {
-      changes.push({ type: "pricing", modelId: newModel.id, modelName: newModel.name, changes: priceChanges });
-    }
-    for (const field of ["fiveHour", "weekly", "monthly"]) {
-      if (oldModel.limits[field] !== newModel.limits[field]) {
-        limitChanges.push({
-          field: `limits.${field}`,
-          oldValue: oldModel.limits[field],
-          newValue: newModel.limits[field],
-          changeType: changeType(oldModel.limits[field], newModel.limits[field])
-        });
-      }
-    }
-    if (limitChanges.length > 0) {
-      changes.push({ type: "limits", modelId: newModel.id, modelName: newModel.name, changes: limitChanges });
-    }
-    if (oldModel.usageLimit !== newModel.usageLimit) {
-      changes.push({
-        type: "usageLimit",
-        modelId: newModel.id,
-        modelName: newModel.name,
-        changes: [{
-          field: "usageLimit",
-          oldValue: oldModel.usageLimit,
-          newValue: newModel.usageLimit,
-          changeType: changeType(oldModel.usageLimit, newModel.usageLimit)
-        }]
-      });
-    }
-    oldIndex.delete(newModel.id);
-  }
-  for (const [id, oldModel] of oldIndex) {
-    changes.push({ type: "removed", modelId: id, modelName: oldModel.name, oldValue: oldModel });
-  }
-  const summary = { total: changes.length, added: 0, removed: 0, priceChanges: 0, limitChanges: 0 };
-  for (const c of changes) {
-    if (c.type === "added") summary.added++;
-    else if (c.type === "removed") summary.removed++;
-    else if (c.type === "pricing") summary.priceChanges++;
-    else if (c.type === "limits" || c.type === "usageLimit") summary.limitChanges++;
-  }
-  return { hasChanges: changes.length > 0, changes, summary };
-}
-function changeType(oldVal, newVal) {
-  if (oldVal === null && newVal !== null) return "added";
-  if (oldVal !== null && newVal === null) return "removed";
-  if (newVal !== null && oldVal !== null && newVal > oldVal) return "increase";
-  if (newVal !== null && oldVal !== null && newVal < oldVal) return "decrease";
-  return "unchanged";
-}
-function loadPricingStore() {
-  try {
-    const data = JSON.parse(readFileSync2(PRICING_FILE, "utf8"));
-    if (data && Array.isArray(data.current?.models)) return data;
-  } catch {
-  }
-  return { lastFetch: "", current: { fetchTime: "", models: [] }, previous: null, history: [] };
-}
-function savePricingStore(store) {
-  try {
-    mkdirSync2(dirname2(PRICING_FILE), { recursive: true });
-    writeFileSync2(PRICING_FILE, JSON.stringify(store, null, 2), "utf8");
-  } catch {
-  }
-}
-function updatePricingStore(newData) {
-  const store = loadPricingStore();
-  const compare = comparePricing(store.current.models.length > 0 ? store.current : null, newData);
-  const prev = store.current;
-  const newStore = {
-    lastFetch: newData.fetchTime,
-    current: newData,
-    previous: prev.models.length > 0 ? prev : null,
-    history: [
-      { fetchTime: newData.fetchTime, changes: compare.changes, summary: compare.summary },
-      ...store.history
-    ].slice(0, 10)
-  };
-  savePricingStore(newStore);
-  return newStore;
-}
-
-// src/panels/PricePanel.tsx
 function PricePanel(props) {
   const [open, setOpen] = createSignal4(true);
   const [pricingStore, setPricingStore] = createSignal4(null);
@@ -1555,7 +1615,7 @@ function PricePanel(props) {
     priceController?.abort();
     priceController = new AbortController();
     try {
-      const data = await fetchPricing();
+      const data = await getPricingSource().fetch();
       const store = updatePricingStore(data);
       setSharedPricing(data);
       setPricingStore(store);
@@ -1571,7 +1631,7 @@ function PricePanel(props) {
             m.get(c.modelId).add(cat);
           }
           setChangedModels(m);
-          props.api.toast({
+          toastTry(props.api, {
             variant: "info",
             title: t("priceChanged"),
             message: t("priceChangesSummary", {
@@ -1621,6 +1681,7 @@ function PricePanel(props) {
     const gap = Math.max(1, gauge - used);
     return label + " ".repeat(gap) + value;
   }
+  const recentlyAdded = (id) => (pricingStore()?.history ?? []).some((h) => h.changes.some((c) => c.type === "added" && c.modelId === id));
   function renderLimitRow(m) {
     const cats = changedModels().get(m.id);
     const expanded = expandedId() === m.id;
@@ -1834,16 +1895,16 @@ function PricePanel(props) {
                 },
                 get fallback() {
                   return (() => {
-                    var _el$26 = _$createElement2("text");
-                    _$setProp2(_el$26, "selectable", false);
-                    _$insert2(_el$26, () => t("priceLoading"));
-                    _$effect2((_$p) => _$setProp2(_el$26, "fg", colors().muted, _$p));
-                    return _el$26;
+                    var _el$27 = _$createElement2("text");
+                    _$setProp2(_el$27, "selectable", false);
+                    _$insert2(_el$27, () => t("priceLoading"));
+                    _$effect2((_$p) => _$setProp2(_el$27, "fg", colors().muted, _$p));
+                    return _el$27;
                   })();
                 },
                 get children() {
                   return [_$memo2(() => _$memo2(() => !!listReady())() ? sharedPricing().models.filter((m) => {
-                    return cfg().focusModels.length === 0 || cfg().focusModels.includes(m.id) || changedModels().get(m.id)?.has("added") === true;
+                    return cfg().focusModels.length === 0 || cfg().focusModels.includes(m.id) || changedModels().get(m.id)?.has("added") === true || recentlyAdded(m.id);
                   }).map((m) => renderLimitRow(m)) : null), (() => {
                     var _el$22 = _$createElement2("text");
                     _$setProp2(_el$22, "selectable", false);
@@ -1852,30 +1913,41 @@ function PricePanel(props) {
                     return _el$22;
                   })(), _$createComponent2(Show2, {
                     get when() {
-                      return _$memo2(() => !!pricingStore())() && pricingStore().history.length > 0;
+                      return priceError();
                     },
                     get children() {
                       var _el$23 = _$createElement2("text");
                       _$setProp2(_el$23, "selectable", false);
-                      _$insert2(_el$23, () => t("priceChangesSummary", {
+                      _$insert2(_el$23, priceError);
+                      _$effect2((_$p) => _$setProp2(_el$23, "fg", colors().error, _$p));
+                      return _el$23;
+                    }
+                  }), _$createComponent2(Show2, {
+                    get when() {
+                      return _$memo2(() => !!pricingStore())() && pricingStore().history.length > 0;
+                    },
+                    get children() {
+                      var _el$24 = _$createElement2("text");
+                      _$setProp2(_el$24, "selectable", false);
+                      _$insert2(_el$24, () => t("priceChangesSummary", {
                         t: pricingStore().history[0].summary.total,
                         a: pricingStore().history[0].summary.added,
                         r: pricingStore().history[0].summary.removed,
                         l: pricingStore().history[0].summary.limitChanges
                       }));
-                      _$effect2((_$p) => _$setProp2(_el$23, "fg", colors().warning, _$p));
-                      return _el$23;
+                      _$effect2((_$p) => _$setProp2(_el$24, "fg", colors().warning, _$p));
+                      return _el$24;
                     }
                   }), _$createComponent2(Show2, {
                     get when() {
                       return changedModels().size > 0;
                     },
                     get children() {
-                      var _el$24 = _$createElement2("text");
-                      _$setProp2(_el$24, "selectable", false);
-                      _$insert2(_el$24, () => t("legendChanged"));
-                      _$effect2((_$p) => _$setProp2(_el$24, "fg", colors().muted, _$p));
-                      return _el$24;
+                      var _el$25 = _$createElement2("text");
+                      _$setProp2(_el$25, "selectable", false);
+                      _$insert2(_el$25, () => t("legendChanged"));
+                      _$effect2((_$p) => _$setProp2(_el$25, "fg", colors().muted, _$p));
+                      return _el$25;
                     }
                   }), _$createComponent2(Show2, {
                     get when() {
@@ -1883,20 +1955,20 @@ function PricePanel(props) {
                     },
                     get children() {
                       return [(() => {
-                        var _el$25 = _$createElement2("text");
-                        _$setProp2(_el$25, "selectable", false);
-                        _$insert2(_el$25, () => `${t("changelogTitle")} (${new Date(pricingStore().history[0].fetchTime).toLocaleTimeString()})`);
-                        _$effect2((_$p) => _$setProp2(_el$25, "fg", colors().muted, _$p));
-                        return _el$25;
+                        var _el$26 = _$createElement2("text");
+                        _$setProp2(_el$26, "selectable", false);
+                        _$insert2(_el$26, () => `${t("changelogTitle")} (${new Date(pricingStore().history[0].fetchTime).toLocaleTimeString()})`);
+                        _$effect2((_$p) => _$setProp2(_el$26, "fg", colors().muted, _$p));
+                        return _el$26;
                       })(), _$memo2(() => pricingStore().history[0].changes.slice(0, 12).map((c) => {
                         const label = c.type === "added" ? t("typeAdded") : c.type === "removed" ? t("typeRemoved") : c.type === "pricing" ? t("typePricing") : t("typeLimits");
                         const fg = c.type === "added" ? colors().success : c.type === "removed" ? colors().error : c.type === "pricing" ? colors().primary : colors().warning;
                         return (() => {
-                          var _el$27 = _$createElement2("text");
-                          _$setProp2(_el$27, "fg", fg);
-                          _$setProp2(_el$27, "selectable", false);
-                          _$insert2(_el$27, () => `  ${label} ${abbreviateName(c.modelName, 20)}`);
-                          return _el$27;
+                          var _el$28 = _$createElement2("text");
+                          _$setProp2(_el$28, "fg", fg);
+                          _$setProp2(_el$28, "selectable", false);
+                          _$insert2(_el$28, () => `  ${label} ${abbreviateName(c.modelName, 20)}`);
+                          return _el$28;
                         })();
                       }))];
                     }
@@ -1989,7 +2061,7 @@ function runConfigDialog(api, dialog) {
             cookie
           });
           setConfigTick((v) => v + 1);
-          api.ui.toast({
+          toastTry(api, {
             variant: "success",
             message: t("configSaved")
           });
@@ -2016,7 +2088,7 @@ function runLangDialog(api, dialog) {
       const code = opt.value;
       setLangCode(code);
       kvTrySet(api, `${KV_PREFIX}.lang`, code);
-      api.ui.toast({
+      toastTry(api, {
         message: code === "zh" ? t("langSwitchedZh") : t("langSwitchedEn")
       });
       const cfg = loadConfig();
@@ -2090,7 +2162,7 @@ function runSettingsDialog(api, dialog) {
                     focus_models: all
                   });
                   setConfigTick((v) => v + 1);
-                  api.ui.toast({
+                  toastTry(api, {
                     variant: "success",
                     message: t("settingsSaved")
                   });
@@ -2100,7 +2172,7 @@ function runSettingsDialog(api, dialog) {
                     focus_models: []
                   });
                   setConfigTick((v) => v + 1);
-                  api.ui.toast({
+                  toastTry(api, {
                     variant: "success",
                     message: t("settingsSaved")
                   });
@@ -2141,7 +2213,7 @@ function runSettingsDialog(api, dialog) {
                 refresh_interval_sec: sec
               });
               setConfigTick((v) => v + 1);
-              api.ui.toast({
+              toastTry(api, {
                 variant: "success",
                 message: t("settingsSaved")
               });
@@ -2171,7 +2243,7 @@ function runSettingsDialog(api, dialog) {
                 pricing_interval_sec: sec
               });
               setConfigTick((v) => v + 1);
-              api.ui.toast({
+              toastTry(api, {
                 variant: "success",
                 message: t("settingsSaved")
               });
@@ -2185,6 +2257,54 @@ function runSettingsDialog(api, dialog) {
     }));
   };
   renderSettingsDialog(dialog);
+}
+function runChangesDialog(api, dialog) {
+  const store = loadPricingStore();
+  const limit = loadConfig().historyLimit || 50;
+  const fieldLabel = (f) => {
+    const key = f.replace(/^(pricing|limits)\./, "");
+    const map = {
+      input: t("priceInput"),
+      output: t("priceOutput"),
+      cachedRead: t("priceCacheRead"),
+      cachedWrite: t("priceCacheWrite"),
+      fiveHour: t("priceReq5h"),
+      weekly: t("priceReqWeek"),
+      monthly: t("priceReqMonth"),
+      usageLimit: t("priceUsage")
+    };
+    return map[key] ?? key;
+  };
+  const options = [];
+  for (const h of store.history.slice(0, limit)) {
+    const d = new Date(h.fetchTime);
+    const pad = (n) => String(n).padStart(2, "0");
+    const time = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    options.push({
+      title: `${time}  (${h.summary.total})`,
+      value: "noop"
+    });
+    for (const c of h.changes) {
+      const label = c.type === "added" ? t("typeAdded") : c.type === "removed" ? t("typeRemoved") : c.type === "pricing" ? t("typePricing") : t("typeLimits");
+      const detail = (c.changes ?? []).slice(0, 3).map((x) => `${fieldLabel(x.field)} ${x.oldValue ?? "-"}\u2192${x.newValue ?? "-"}`).join("  ");
+      options.push({
+        title: `  [${label}] ${c.modelName}${detail ? "  " + detail : ""}`,
+        value: "noop"
+      });
+    }
+  }
+  if (!options.length) options.push({
+    title: t("priceChartEmpty"),
+    value: "noop"
+  });
+  dialog?.replace(() => _$createComponent3(api.ui.DialogSelect, {
+    get title() {
+      return t("changelogTitle");
+    },
+    options,
+    onSelect: () => dialog?.clear(),
+    onCancel: () => dialog?.clear()
+  }));
 }
 
 // src/index.tsx
@@ -2219,8 +2339,13 @@ function createPricingSlot(api) {
   };
 }
 var tui = async (api) => {
-  api.slots.register(createSidebarSlot(api));
-  api.slots.register(createPricingSlot(api));
+  try {
+    if (typeof api.slots?.register === "function") {
+      api.slots.register(createSidebarSlot(api));
+      api.slots.register(createPricingSlot(api));
+    }
+  } catch {
+  }
   const savedLang = kvTryGet(api, `${KV_PREFIX}.lang`);
   if (savedLang === "zh" || savedLang === "en") setLangCode(savedLang);
   else setLangCode(detectLang());
@@ -2234,31 +2359,42 @@ var tui = async (api) => {
       }
     }, 1500);
   }
-  api.command?.register(() => [{
-    title: t("cmdTitle"),
-    value: "go-usage.config",
-    description: t("cmdDesc"),
-    slash: {
-      name: "go-config"
-    },
-    onSelect: (dialog) => runConfigDialog(api, dialog)
-  }, {
-    title: t("langCmdTitle"),
-    value: "go-usage.lang",
-    description: t("langCmdDesc"),
-    slash: {
-      name: "go-lang"
-    },
-    onSelect: (dialog) => runLangDialog(api, dialog)
-  }, {
-    title: t("settingsTitle"),
-    value: "go-usage.settings",
-    description: t("settingsDesc"),
-    slash: {
-      name: "go-settings"
-    },
-    onSelect: (dialog) => runSettingsDialog(api, dialog)
-  }]);
+  try {
+    api.command?.register(() => [{
+      title: t("cmdTitle"),
+      value: "go-usage.config",
+      description: t("cmdDesc"),
+      slash: {
+        name: "go-config"
+      },
+      onSelect: (dialog) => runConfigDialog(api, dialog)
+    }, {
+      title: t("langCmdTitle"),
+      value: "go-usage.lang",
+      description: t("langCmdDesc"),
+      slash: {
+        name: "go-lang"
+      },
+      onSelect: (dialog) => runLangDialog(api, dialog)
+    }, {
+      title: t("settingsTitle"),
+      value: "go-usage.settings",
+      description: t("settingsDesc"),
+      slash: {
+        name: "go-settings"
+      },
+      onSelect: (dialog) => runSettingsDialog(api, dialog)
+    }, {
+      title: t("changesCmdTitle"),
+      value: "go-usage.changes",
+      description: t("changesCmdDesc"),
+      slash: {
+        name: "go-changes"
+      },
+      onSelect: (dialog) => runChangesDialog(api, dialog)
+    }]);
+  } catch {
+  }
 };
 var mod = {
   id: "opencode-go-usage-tui",

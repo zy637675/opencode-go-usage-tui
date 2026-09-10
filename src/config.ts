@@ -51,22 +51,44 @@ function readJsonFile<T>(file: string): T | null {
   try { return JSON.parse(readFileSync(file, "utf8")) as T } catch { return null }
 }
 
-interface ConfigFile { workspace_id?: string; cookie?: string; auth_cookie?: string; cookie_file?: string; ui?: { usage_panel?: boolean; price_panel?: boolean }; focus_models?: string[]; refresh_interval_sec?: number; pricing_interval_sec?: number }
+interface ConfigFile { workspace_id?: string; cookie?: string; auth_cookie?: string; cookie_file?: string; ui?: { usage_panel?: boolean; price_panel?: boolean }; focus_models?: string[]; refresh_interval_sec?: number; pricing_interval_sec?: number; usage_server_id?: string; details_server_id?: string; docs_url?: string; usage_endpoint?: string; history_limit?: number }
 
-export interface LoadedConfig { workspaceId: string; authCookie: string; usagePanel: boolean; pricePanel: boolean; focusModels: string[]; refreshIntervalMs: number; pricingIntervalMs: number }
+export interface LoadedConfig {
+  workspaceId: string
+  authCookie: string
+  usagePanel: boolean
+  pricePanel: boolean
+  focusModels: string[]
+  refreshIntervalMs: number
+  pricingIntervalMs: number
+  usageServerId: string
+  detailsServerId: string
+  docsUrl: string
+  usageEndpoint: string
+  historyLimit: number
+}
 
 export function loadConfig(): LoadedConfig {
   const env = process?.env ?? {}
   const fileCfg = readJsonFile<ConfigFile>(CONFIG_FILE) ?? {}
 
+  // 公共字段（各分支共用）：可配置项支持 环境变量 > config.json > 内置默认（空串表示用代码默认）
+  const common = {
+    usagePanel: fileCfg.ui?.usage_panel ?? true,
+    pricePanel: fileCfg.ui?.price_panel ?? true,
+    focusModels: fileCfg.focus_models ?? [],
+    refreshIntervalMs: (fileCfg.refresh_interval_sec ?? Math.round(CHECK_INTERVAL / 1000)) * 1000,
+    pricingIntervalMs: (fileCfg.pricing_interval_sec ?? Math.round((CHECK_INTERVAL / 1000) * 30)) * 1000,
+    usageServerId: env.OPENCODE_GO_USAGE_SERVER_ID || fileCfg.usage_server_id || "",
+    detailsServerId: env.OPENCODE_GO_DETAILS_SERVER_ID || fileCfg.details_server_id || "",
+    docsUrl: env.OPENCODE_GO_DOCS_URL || fileCfg.docs_url || "",
+    usageEndpoint: env.OPENCODE_GO_USAGE_ENDPOINT || fileCfg.usage_endpoint || "",
+    historyLimit: Number(env.OPENCODE_GO_HISTORY_LIMIT ?? fileCfg.history_limit ?? 50),
+  }
+
   // 1. 环境变量优先
   if (env.OPENCODE_GO_AUTH_COOKIE) {
-    return {
-      workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "", authCookie: env.OPENCODE_GO_AUTH_COOKIE,
-      usagePanel: fileCfg.ui?.usage_panel ?? true, pricePanel: fileCfg.ui?.price_panel ?? true,
-      focusModels: fileCfg.focus_models ?? [], refreshIntervalMs: (fileCfg.refresh_interval_sec ?? Math.round(CHECK_INTERVAL / 1000)) * 1000,
-      pricingIntervalMs: (fileCfg.pricing_interval_sec ?? Math.round((CHECK_INTERVAL / 1000) * 30)) * 1000,
-    }
+    return { workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "", authCookie: env.OPENCODE_GO_AUTH_COOKIE, ...common }
   }
 
   // 2. 加密存储
@@ -74,12 +96,7 @@ export function loadConfig(): LoadedConfig {
     if (existsSync(COOKIE_ENC_FILE)) {
       const cookie = decryptText(readFileSync(COOKIE_ENC_FILE, "utf8"))
       if (cookie) {
-        return {
-          workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "", authCookie: cookie,
-          usagePanel: fileCfg.ui?.usage_panel ?? true, pricePanel: fileCfg.ui?.price_panel ?? true,
-          focusModels: fileCfg.focus_models ?? [], refreshIntervalMs: (fileCfg.refresh_interval_sec ?? Math.round(CHECK_INTERVAL / 1000)) * 1000,
-          pricingIntervalMs: (fileCfg.pricing_interval_sec ?? Math.round((CHECK_INTERVAL / 1000) * 30)) * 1000,
-        }
+        return { workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "", authCookie: cookie, ...common }
       }
     }
   } catch { /* 密文损坏时回退到明文迁移 */ }
@@ -98,20 +115,10 @@ export function loadConfig(): LoadedConfig {
     delete cleanCfg.auth_cookie
     try { writeFileSync(CONFIG_FILE, JSON.stringify(cleanCfg, null, 2), "utf8") } catch { /* 忽略 */ }
     try { if (existsSync(COOKIE_PLAIN_FILE)) renameSync(COOKIE_PLAIN_FILE, COOKIE_PLAIN_FILE + ".bak") } catch { /* 忽略 */ }
-    return {
-      workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "", authCookie: legacyCookie,
-      usagePanel: fileCfg.ui?.usage_panel ?? true, pricePanel: fileCfg.ui?.price_panel ?? true,
-      focusModels: fileCfg.focus_models ?? [], refreshIntervalMs: (fileCfg.refresh_interval_sec ?? Math.round(CHECK_INTERVAL / 1000)) * 1000,
-      pricingIntervalMs: (fileCfg.pricing_interval_sec ?? Math.round((CHECK_INTERVAL / 1000) * 30)) * 1000,
-    }
+    return { workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "", authCookie: legacyCookie, ...common }
   }
 
-  return {
-    workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "", authCookie: "",
-    usagePanel: fileCfg.ui?.usage_panel ?? true, pricePanel: fileCfg.ui?.price_panel ?? true,
-    focusModels: fileCfg.focus_models ?? [], refreshIntervalMs: (fileCfg.refresh_interval_sec ?? Math.round(CHECK_INTERVAL / 1000)) * 1000,
-    pricingIntervalMs: (fileCfg.pricing_interval_sec ?? Math.round((CHECK_INTERVAL / 1000) * 30)) * 1000,
-  }
+  return { workspaceId: env.OPENCODE_GO_WORKSPACE_ID || fileCfg.workspace_id || "", authCookie: "", ...common }
 }
 
 export function saveConfig(patch: { workspace_id?: string; cookie?: string; ui?: { usage_panel?: boolean; price_panel?: boolean }; focus_models?: string[]; refresh_interval_sec?: number; pricing_interval_sec?: number }): void {

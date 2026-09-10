@@ -106,6 +106,13 @@ Create `~/.config/opencode/go-usage-config.json` manually:
 | `focus_models` | Focused model whitelist (empty array shows all) |
 | `refresh_interval_sec` | Usage refresh interval in seconds (default 60) |
 | `pricing_interval_sec` | Limit refresh interval in seconds (default 1800) |
+| `history_limit` | Number of change records to keep (default 50) |
+| `docs_url` | Pricing page URL (for official changes; empty = built-in default) |
+| `usage_endpoint` | `_server` endpoint (empty = built-in default) |
+| `usage_server_id` | Aggregate usage function id (hot-fix when the official id changes) |
+| `details_server_id` | Per-model details function id (hot-fix when the official id changes) |
+
+All fields can also be overridden by environment variables (higher priority): `OPENCODE_GO_HISTORY_LIMIT`, `OPENCODE_GO_DOCS_URL`, `OPENCODE_GO_USAGE_ENDPOINT`, `OPENCODE_GO_USAGE_SERVER_ID`, `OPENCODE_GO_DETAILS_SERVER_ID`.
 
 ## Getting the auth cookie
 
@@ -119,12 +126,13 @@ The cookie is valid for about 1 year; get a new one after it expires.
 
 - **`/go-config`**: set workspace_id and auth cookie
 - **`/go-settings`**: set focused models, usage refresh interval, limit refresh interval
+- **`/go-changes`**: view past price/limit changes (grouped by time, localized field names)
 - **`/go-lang`**: switch between 中文 / English
 - Usage above the threshold (default 80%, adjustable via `OPENCODE_GO_WARN_THRESHOLD`) is shown in red
 - Click the panel title to collapse/expand
 - Each of 5h / Weekly / Monthly usage has a "Show details" toggle: lists per-model occupied %, usage ($) and quota ($); multiple ranges can stay expanded at once
 - Panels auto-hide when the terminal is too narrow (< 90 columns) and restore when widened
-- The panel title shows the current plugin version (e.g. `v1.3.9`)
+- The panel title shows the current plugin version (e.g. `v1.4.0`)
 
 ## Model request limits panel
 

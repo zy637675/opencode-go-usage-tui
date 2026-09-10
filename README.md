@@ -106,6 +106,13 @@ npm install -g opencode-go-usage-tui
 | `focus_models` | 关注模型白名单（空数组显示全部） |
 | `refresh_interval_sec` | 用量刷新间隔秒数（默认 60） |
 | `pricing_interval_sec` | 限额刷新间隔秒数（默认 1800） |
+| `history_limit` | 变化记录保留条数（默认 50） |
+| `docs_url` | 定价页地址（官方改版时可用，留空用内置默认） |
+| `usage_endpoint` | `_server` 接口端点（留空用内置默认） |
+| `usage_server_id` | 用量聚合函数 id（官方改哈希时可热修） |
+| `details_server_id` | 按模型明细函数 id（官方改哈希时可热修） |
+
+以上字段均可用环境变量覆盖（优先级更高）：`OPENCODE_GO_HISTORY_LIMIT`、`OPENCODE_GO_DOCS_URL`、`OPENCODE_GO_USAGE_ENDPOINT`、`OPENCODE_GO_USAGE_SERVER_ID`、`OPENCODE_GO_DETAILS_SERVER_ID`。
 
 ## 获取 auth cookie
 
@@ -119,12 +126,13 @@ Cookie 有效期约 1 年，过期后重新获取。
 
 - **`/go-config`**：设置 workspace_id 和 auth cookie
 - **`/go-settings`**：设置关注模型、用量刷新间隔、限额刷新间隔
+- **`/go-changes`**：查看历次价格/限额变化（按时间分组、字段名本地化）
 - **`/go-lang`**：切换 中文 / English
 - 用量超过阈值（默认 80%，可用 `OPENCODE_GO_WARN_THRESHOLD` 调整）显示为红色
 - 点击面板标题可折叠/展开
 - 5小时/每周/每月用量各自带「显示详情」：展开后按模型列出占用%、用量($)、配额($)，可同时展开多个区间
 - 终端窗口过窄（总列数 < 90）时自动隐藏侧栏面板，拉宽后恢复显示
-- 面板标题显示当前插件版本号（如 `v1.3.9`）
+- 面板标题显示当前插件版本号（如 `v1.4.0`）
 
 ## 模型请求限额面板
 

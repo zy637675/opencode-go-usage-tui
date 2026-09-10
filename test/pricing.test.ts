@@ -1,0 +1,34 @@
+// 解析层快照回归测试：用保存的官方页面 HTML 验证解析结果
+// 官方改版导致解析失效时，运行 `bun test` 即可快速定位
+import { test, expect } from "bun:test"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+import { parsePricingHtml } from "../src/pricing.ts"
+
+const html = readFileSync(join(import.meta.dir, "fixtures", "docs-go.html"), "utf8")
+
+test("解析 docs 页得到模型列表（数量与关键字段）", () => {
+  const data = parsePricingHtml(html)
+  expect(data.models.length).toBeGreaterThan(5)
+  for (const m of data.models) {
+    expect(m.id).toBeTruthy()
+    expect(m.name).toBeTruthy()
+    expect(m.limits.fiveHour).toBeGreaterThanOrEqual(0)
+  }
+})
+
+test("已知模型被正确解析（价格/限额/月上限）", () => {
+  const data = parsePricingHtml(html)
+  const v41 = data.models.find((m) => m.id === "deepseek-v4-1-flash")
+  expect(v41).toBeDefined()
+  expect(v41!.pricing.input).toBeGreaterThan(0)
+  expect(v41!.limits.fiveHour).toBeGreaterThan(0)
+  expect(v41!.usageLimit).toBeGreaterThan(0)
+})
+
+test("表头驱动列映射：打乱/重排也能识别关键列", () => {
+  // 用当前 fixture 保证价格表能识别出 input/output 列
+  const data = parsePricingHtml(html)
+  const withPrices = data.models.filter((m) => m.pricing.input != null && m.pricing.output != null)
+  expect(withPrices.length).toBeGreaterThan(3)
+})

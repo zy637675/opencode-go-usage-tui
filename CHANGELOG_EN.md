@@ -2,6 +2,21 @@
 
 All notable changes to opencode-go-usage-tui. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.4.0]
+### Added
+- Data-source adapter layer (`src/sources.ts`): decouples data sources from panels, enabling a smooth switch to an official API later.
+- `/go-changes` command: lists past price/limit changes grouped by time with localized field names.
+- Fully configurable: `docs_url` / `usage_endpoint` / `usage_server_id` / `details_server_id` / `history_limit` via config.json or environment variables (official changes can be hot-fixed without a release).
+- Archive the raw HTML on parse failure (`go-pricing-last.html`) for diagnosis.
+- Snapshot unit tests for the parser (`bun test`).
+### Changed
+- Change history now records only fetches that actually changed; retention default raised to 50 (configurable).
+- Pricing parsing now identifies tables by header content and columns by header name (immune to reordering/renaming/inserting columns); with EN/ZH header fallback and more tolerant number parsing.
+- Graceful degradation: skip a capability instead of crashing when the host plugin API changes or is missing.
+### Fixed
+- Model scraping broke (0 models) after the official docs page prepended changelog tables and renamed the price table's last column (Usage→Monthly limit).
+- The `/go-settings` focused-model picker falls back to the local store when in-memory data isn't loaded yet.
+
 ## [1.3.9]
 ### Fixed
 - Model scraping broke (returned 0 models) after the official docs page prepended changelog tables. Tables are now identified by header content instead of fixed indices.

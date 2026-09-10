@@ -2,6 +2,21 @@
 
 本文件记录 opencode-go-usage-tui 的功能、修复与重构。格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.4.0]
+### 新增
+- 取数适配层（`src/sources.ts`）：数据来源与面板解耦，未来可平滑切换官方 API。
+- 变化记录命令 `/go-changes`：按时间分组、字段名本地化，展示历次价格/限额变化。
+- 全可配置：`docs_url` / `usage_endpoint` / `usage_server_id` / `details_server_id` / `history_limit` 支持 config.json 与环境变量覆盖（官方改版可热修，无需发版）。
+- 解析失败时归档原始 HTML（`go-pricing-last.html`），便于排查。
+- 解析层快照单测（`bun test`）。
+### 变更
+- 变化历史仅记录"有变化"的抓取；历史保留条数默认提升到 50（可配置）。
+- 定价解析改为「按表头内容识别表 + 按列名定位列」，免疫官方改表序/改列序/改列名/插列；并支持中英表头兜底与更宽容的数值解析。
+- 优雅降级：宿主插件 API 变化/缺失时跳过对应能力而非崩溃。
+### 修复
+- 官方 docs 页新增 changelog 表、且价格表末列改名（Usage→Monthly limit）导致模型抓取失效（解析出 0 模型）。
+- `/go-settings` 关注模型列表在内存数据尚未加载时回退本地存储，避免显示 0 个。
+
 ## [1.3.9]
 ### 修复
 - 官方 docs 页新增 changelog 表后，模型抓取解析失效（返回 0 个模型）。改为按表头内容识别各表，不再依赖固定下标。

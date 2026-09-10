@@ -2,7 +2,7 @@
 import type { TuiPluginApi } from "@opencode-ai/plugin/tui"
 import { loadConfig, saveConfig, KV_PREFIX } from "../config"
 import { t, langCode, setLangCode, setConfigTick, sharedPricing } from "../state"
-import { kvTryGet, kvTrySet } from "../helpers"
+import { kvTryGet, kvTrySet, toastTry } from "../helpers"
 import { loadPricingStore } from "../pricing"
 import { LANG_META } from "../i18n"
 import type { LangCode } from "../i18n"
@@ -31,7 +31,7 @@ export function runConfigDialog(api: TuiPluginApi, dialog: any): void {
               if (!cookie) { dialog?.clear(); return }
               saveConfig({ cookie })
               setConfigTick((v) => v + 1)
-              api.ui.toast({ variant: "success", message: t("configSaved") })
+              toastTry(api, { variant: "success", message: t("configSaved") })
               dialog?.clear()
             }}
             onCancel={() => dialog?.clear()}
@@ -55,7 +55,7 @@ export function runLangDialog(api: TuiPluginApi, dialog: any): void {
         const code = opt.value as LangCode
         setLangCode(code)
         kvTrySet(api, `${KV_PREFIX}.lang`, code)
-        api.ui.toast({ message: code === "zh" ? t("langSwitchedZh") : t("langSwitchedEn") })
+        toastTry(api, { message: code === "zh" ? t("langSwitchedZh") : t("langSwitchedEn") })
         // 语言选择后：若无配置则继续引导配置账号
         const cfg = loadConfig()
         if (!cfg.workspaceId || !cfg.authCookie) {
@@ -123,12 +123,12 @@ export function runSettingsDialog(api: TuiPluginApi, dialog: any): void {
                       const all = allModels.map((m) => m.id)
                       saveConfig({ focus_models: all })
                       setConfigTick((v) => v + 1)
-                      api.ui.toast({ variant: "success", message: t("settingsSaved") })
+                      toastTry(api, { variant: "success", message: t("settingsSaved") })
                       renderFocusDialog(dialog3)
                     } else if (v2 === "clear-all") {
                       saveConfig({ focus_models: [] })
                       setConfigTick((v) => v + 1)
-                      api.ui.toast({ variant: "success", message: t("settingsSaved") })
+                      toastTry(api, { variant: "success", message: t("settingsSaved") })
                       renderFocusDialog(dialog3)
                     } else {
                       const next = cur.includes(v2) ? cur.filter((id) => id !== v2) : [...cur, v2]
@@ -154,7 +154,7 @@ export function runSettingsDialog(api: TuiPluginApi, dialog: any): void {
                   if (!sec || sec <= 0) { dialog2?.clear(); return }
                   saveConfig({ refresh_interval_sec: sec })
                   setConfigTick((v) => v + 1)
-                  api.ui.toast({ variant: "success", message: t("settingsSaved") })
+                  toastTry(api, { variant: "success", message: t("settingsSaved") })
                   renderSettingsDialog(dialog2)
                 }}
                 onCancel={() => dialog2?.clear()}
@@ -171,7 +171,7 @@ export function runSettingsDialog(api: TuiPluginApi, dialog: any): void {
                   if (!sec || sec <= 0) { dialog2?.clear(); return }
                   saveConfig({ pricing_interval_sec: sec })
                   setConfigTick((v) => v + 1)
-                  api.ui.toast({ variant: "success", message: t("settingsSaved") })
+                  toastTry(api, { variant: "success", message: t("settingsSaved") })
                   renderSettingsDialog(dialog2)
                 }}
                 onCancel={() => dialog2?.clear()}
@@ -184,4 +184,46 @@ export function runSettingsDialog(api: TuiPluginApi, dialog: any): void {
     ))
   }
   renderSettingsDialog(dialog)
+}
+
+// 变化记录：列出历次"有变化"的刷新（只读、按时间分组、字段名本地化）
+export function runChangesDialog(api: TuiPluginApi, dialog: any): void {
+  const store = loadPricingStore()
+  const limit = loadConfig().historyLimit || 50
+  const fieldLabel = (f: string): string => {
+    const key = f.replace(/^(pricing|limits)\./, "")
+    const map: Record<string, string> = {
+      input: t("priceInput"), output: t("priceOutput"),
+      cachedRead: t("priceCacheRead"), cachedWrite: t("priceCacheWrite"),
+      fiveHour: t("priceReq5h"), weekly: t("priceReqWeek"), monthly: t("priceReqMonth"),
+      usageLimit: t("priceUsage"),
+    }
+    return map[key] ?? key
+  }
+  const options: { title: string; value: string }[] = []
+  for (const h of store.history.slice(0, limit)) {
+    const d = new Date(h.fetchTime)
+    const pad = (n: number) => String(n).padStart(2, "0")
+    const time = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+    options.push({ title: `${time}  (${h.summary.total})`, value: "noop" })
+    for (const c of h.changes) {
+      const label = c.type === "added" ? t("typeAdded")
+        : c.type === "removed" ? t("typeRemoved")
+        : c.type === "pricing" ? t("typePricing")
+        : t("typeLimits")
+      const detail = (c.changes ?? []).slice(0, 3)
+        .map((x) => `${fieldLabel(x.field)} ${x.oldValue ?? "-"}\u2192${x.newValue ?? "-"}`)
+        .join("  ")
+      options.push({ title: `  [${label}] ${c.modelName}${detail ? "  " + detail : ""}`, value: "noop" })
+    }
+  }
+  if (!options.length) options.push({ title: t("priceChartEmpty"), value: "noop" })
+  dialog?.replace(() => (
+    <api.ui.DialogSelect
+      title={t("changelogTitle")}
+      options={options}
+      onSelect={() => dialog?.clear()}
+      onCancel={() => dialog?.clear()}
+    />
+  ))
 }

@@ -61,3 +61,8 @@ export function kvTryGet(api: TuiPluginApi, key: string): string | undefined {
 export function kvTrySet(api: TuiPluginApi, key: string, val: unknown): void {
   try { api.kv.set(key, val) } catch { /* 忽略 */ }
 }
+
+// 安全 toast：宿主 API 变化/缺失时降级为无操作，避免崩溃
+export function toastTry(api: TuiPluginApi, opts: unknown): void {
+  try { (api as any).ui?.toast?.(opts) } catch { /* 忽略 */ }
+}
