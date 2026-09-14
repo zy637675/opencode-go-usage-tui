@@ -63,6 +63,9 @@ var ZH_T = {
   priceCacheRead: "\u7F13\u5B58\u8BFB",
   priceCacheWrite: "\u7F13\u5B58\u5199",
   priceUsage: "\u6708\u9650\u989D",
+  pricePromoLabel: "\u9650\u65F6\u7FFB\u500D",
+  priceWas: "\uFF08\u539F{v}\uFF09",
+  pricePrev: "\uFF08\u65E7{v}\uFF09",
   priceReq5h: "5h\u8BF7\u6C42",
   priceReqWeek: "\u5468\u8BF7\u6C42",
   priceReqMonth: "\u6708\u8BF7\u6C42",
@@ -167,6 +170,9 @@ var EN_T = {
   priceCacheRead: "Cache In",
   priceCacheWrite: "Cache Wr",
   priceUsage: "Usage",
+  pricePromoLabel: "Limited boost",
+  priceWas: " (was {v})",
+  pricePrev: " (prev {v})",
   priceReq5h: "5h req",
   priceReqWeek: "Wk req",
   priceReqMonth: "Mo req",
@@ -672,6 +678,28 @@ function extractRows(tableHtml) {
   }
   return rows;
 }
+function parseCell(html) {
+  const om = html.match(/<(?:del|s|strike)[^>]*>([\s\S]*?)<\/(?:del|s|strike)>/i);
+  const nm = html.match(/<small[^>]*>([\s\S]*?)<\/small>/i);
+  return {
+    text: cleanText(html),
+    original: om ? cleanText(om[1]) : null,
+    note: nm ? cleanText(nm[1]) : null
+  };
+}
+function extractRichRows(tableHtml) {
+  const rows = [];
+  const rowRe = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
+  let rm;
+  while ((rm = rowRe.exec(tableHtml)) !== null) {
+    const cells = [];
+    const cellRe = /<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi;
+    let cm;
+    while ((cm = cellRe.exec(rm[1])) !== null) cells.push(parseCell(cm[1]));
+    if (cells.length > 0) rows.push(cells);
+  }
+  return rows;
+}
 function tableHeaderText(tableHtml) {
   const m = tableHtml.match(/<tr[^>]*>([\s\S]*?)<\/tr>/i);
   if (!m) return "";
@@ -734,12 +762,12 @@ function parsePricingHtml(html) {
   if (!limitTable || !priceTable || !endpointTable || !retentionTable) {
     throw new PricingError("format", "Required tables not found");
   }
-  const priceRows = extractRows(priceTable);
-  const limitRows = extractRows(limitTable);
+  const priceRows = extractRichRows(priceTable);
+  const limitRows = extractRichRows(limitTable);
   const endpointRows = extractRows(endpointTable);
   const retentionRows = extractRows(retentionTable);
-  const ph = (priceRows[0] ?? []).map(normLabel);
-  const lh = (limitRows[0] ?? []).map(normLabel);
+  const ph = (priceRows[0] ?? []).map((c) => normLabel(c.text));
+  const lh = (limitRows[0] ?? []).map((c) => normLabel(c.text));
   const pNameIdx = findColAny(ph, [["model"], ["\u6A21\u578B"]]);
   const pName = pNameIdx >= 0 ? pNameIdx : 0;
   const pInput = findColAny(ph, [["input"], ["\u8F93\u5165"]]);
@@ -759,7 +787,7 @@ function parsePricingHtml(html) {
   if (pInput < 0 || pOutput < 0) throw new PricingError("format", "price columns not found");
   const limitMap = /* @__PURE__ */ new Map();
   for (const row of limitRows.slice(1)) {
-    if (row.length > lName) limitMap.set(normalizeName(row[lName]), row);
+    if (row.length > lName) limitMap.set(normalizeName(row[lName].text), row);
   }
   const endpointMap = /* @__PURE__ */ new Map();
   for (const row of endpointRows.slice(1)) {
@@ -773,7 +801,7 @@ function parsePricingHtml(html) {
   const priceMaxCol = Math.max(pName, pInput, pOutput, pRead, pWrite);
   for (const row of priceRows.slice(1)) {
     if (row.length <= priceMaxCol) continue;
-    const rawName = row[pName];
+    const rawName = row[pName].text;
     const m = rawName.match(/^(.*?)\s*[（(]\s*([^（()]*?)\s*[)）]\s*$/);
     const baseName = m ? m[1].trim() : rawName.trim();
     const variant = m ? m[2].trim() : "";
@@ -785,7 +813,7 @@ function parsePricingHtml(html) {
   const limitMaxCol = Math.max(lName, l5, lWeek, lMonth);
   for (const row of limitRows.slice(1)) {
     if (row.length <= limitMaxCol) continue;
-    const name = row[lName];
+    const name = row[lName].text;
     const key = normalizeName(name);
     const id = generateId(name);
     const group = priceGroupMap.get(key);
@@ -794,16 +822,26 @@ function parsePricingHtml(html) {
     const variants = (group ?? []).map((g) => ({
       label: g.variant || "default",
       pricing: {
-        input: parsePrice(g.row[pInput]),
-        output: parsePrice(g.row[pOutput]),
-        cachedRead: pRead >= 0 ? parsePrice(g.row[pRead]) : null,
-        cachedWrite: pWrite >= 0 ? parsePrice(g.row[pWrite]) : null
+        input: parsePrice(g.row[pInput].text),
+        output: parsePrice(g.row[pOutput].text),
+        cachedRead: pRead >= 0 ? parsePrice(g.row[pRead].text) : null,
+        cachedWrite: pWrite >= 0 ? parsePrice(g.row[pWrite].text) : null
       }
     }));
     const allInputs = variants.map((v) => v.pricing.input).filter((v) => v !== null);
     const allOutputs = variants.map((v) => v.pricing.output).filter((v) => v !== null);
     const allReads = variants.map((v) => v.pricing.cachedRead).filter((v) => v !== null);
     const allWrites = variants.map((v) => v.pricing.cachedWrite).filter((v) => v !== null);
+    const note = row[lName].note;
+    const mulM = note ? note.match(/^\s*(\d+(?:\.\d+)?)\s*[x×]/i) : null;
+    const endM = note ? note.match(/(?:ends?|until|至|止)\s*(.+)$/i) : null;
+    const promo = note ? { label: note, multiplier: mulM ? Number(mulM[1]) : null, endsAt: endM ? endM[1].trim() : null } : null;
+    const hasOrig = row[l5].original || row[lWeek].original || row[lMonth].original;
+    const originalLimits = hasOrig ? {
+      fiveHour: parseCount(row[l5].original ?? ""),
+      weekly: parseCount(row[lWeek].original ?? ""),
+      monthly: parseCount(row[lMonth].original ?? "")
+    } : null;
     const model = {
       id,
       name,
@@ -815,11 +853,14 @@ function parsePricingHtml(html) {
         cachedWrite: variants.length === 1 ? variants[0].pricing.cachedWrite : allWrites.length ? Math.min(...allWrites) : null
       },
       limits: {
-        fiveHour: parseCount(row[l5]),
-        weekly: parseCount(row[lWeek]),
-        monthly: parseCount(row[lMonth])
+        fiveHour: parseCount(row[l5].text),
+        weekly: parseCount(row[lWeek].text),
+        monthly: parseCount(row[lMonth].text)
       },
-      usageLimit: group && pCap >= 0 && group[0].row.length > pCap ? parsePrice(group[0].row[pCap]) : null,
+      usageLimit: group && pCap >= 0 && group[0].row.length > pCap ? parsePrice(group[0].row[pCap].text) : null,
+      originalUsageLimit: group && pCap >= 0 && group[0].row.length > pCap ? parsePrice(group[0].row[pCap].original ?? "") : null,
+      promo,
+      originalLimits,
       endpoint: endpointRow ? extractLinks(endpointRow.join(" "))[0] || "" : "",
       sdk: endpointRow ? endpointRow[3] || "" : "",
       training: retentionRow ? retentionRow[1] || "" : "",
@@ -1686,7 +1727,9 @@ function PricePanel(props) {
     const cats = changedModels().get(m.id);
     const expanded = expandedId() === m.id;
     const name = abbreviateName(m.name, 18);
-    const req = m.usageLimit != null ? `$${m.usageLimit}` : "\u2014";
+    const cap = m.usageLimit != null ? `$${m.usageLimit}` : "";
+    const badge = m.promo ? m.promo.multiplier != null ? `${m.promo.multiplier}x` : "*" : "";
+    const req = badge + cap || "\u2014";
     const fg = cats?.has("added") ? colors().success : cats?.has("pricing") ? colors().primary : cats?.has("limits") ? colors().warning : colors().text;
     const ind = expanded ? " \u25BE" : " \u25B8";
     const row = (() => {
@@ -1709,7 +1752,7 @@ function PricePanel(props) {
     const fmtNumPrice = (n) => `$${n}`;
     const fmtNumLimit = (n) => n === 0 ? "\u2014" : n.toLocaleString("en-US");
     const availW = Math.max(12, panelWidth() - 4);
-    const fieldLine = (labelPad, cur, old, numPart, unit, increaseIsGood) => {
+    const fieldLine = (labelPad, cur, old, numPart, unit, increaseIsGood, oldIsPromo = false) => {
       if (cur == null) {
         return (() => {
           var _el$2 = _$createElement2("text");
@@ -1733,7 +1776,11 @@ function PricePanel(props) {
       const good = increaseIsGood === up;
       const curFg = good ? colors().success : colors().error;
       const arrow = up ? " \u2191" : " \u2193";
-      const oldSnippet = `\uFF08\u65E7${numPart(old)}\uFF09`;
+      const oldSnippet = oldIsPromo ? t("priceWas", {
+        v: numPart(old)
+      }) : t("pricePrev", {
+        v: numPart(old)
+      });
       const showOld = visualWidth(labelPad) + visualWidth(curText + oldSnippet + unit) <= availW;
       return (() => {
         var _el$4 = _$createElement2("text"), _el$5 = _$createElement2("span"), _el$6 = _$createElement2("span"), _el$7 = _$createElement2("span");
@@ -1781,25 +1828,36 @@ function PricePanel(props) {
     };
     const pad13 = (s) => visualPadEnd(s, 10);
     const lines = [];
+    if (m.promo) {
+      const labelPrefix = `  \u251C ${t("pricePromoLabel")}: `;
+      const labelMax = Math.max(4, availW - visualWidth(labelPrefix));
+      lines.push((() => {
+        var _el$0 = _$createElement2("text");
+        _$setProp2(_el$0, "selectable", false);
+        _$insert2(_el$0, () => labelPrefix + abbreviateName(m.promo.label, labelMax));
+        _$effect2((_$p) => _$setProp2(_el$0, "fg", colors().warning, _$p));
+        return _el$0;
+      })());
+    }
     const tiers = m.variants;
     const hasTiers = tiers.length > 1;
     if (tiers.length === 0) {
       lines.push((() => {
-        var _el$0 = _$createElement2("text");
-        _$setProp2(_el$0, "selectable", false);
-        _$insert2(_el$0, () => `  \u251C ${t("noData")}`);
-        _$effect2((_$p) => _$setProp2(_el$0, "fg", colors().muted, _$p));
-        return _el$0;
+        var _el$1 = _$createElement2("text");
+        _$setProp2(_el$1, "selectable", false);
+        _$insert2(_el$1, () => `  \u251C ${t("noData")}`);
+        _$effect2((_$p) => _$setProp2(_el$1, "fg", colors().muted, _$p));
+        return _el$1;
       })());
     } else if (hasTiers) {
       tiers.forEach((v, ti) => {
         const isLastTier = ti === tiers.length - 1;
         lines.push((() => {
-          var _el$1 = _$createElement2("text");
-          _$setProp2(_el$1, "selectable", false);
-          _$insert2(_el$1, () => `  \u251C ${t("priceTier")}: ${v.label}`);
-          _$effect2((_$p) => _$setProp2(_el$1, "fg", colors().muted, _$p));
-          return _el$1;
+          var _el$10 = _$createElement2("text");
+          _$setProp2(_el$10, "selectable", false);
+          _$insert2(_el$10, () => `  \u251C ${t("priceTier")}: ${v.label}`);
+          _$effect2((_$p) => _$setProp2(_el$10, "fg", colors().muted, _$p));
+          return _el$10;
         })());
         const inner = isLastTier ? " " : "\u2502";
         const prevV = prevVariants?.find((p) => p.label === v.label) ?? prevVariants?.[ti];
@@ -1815,19 +1873,23 @@ function PricePanel(props) {
       lines.push(fieldLine(pad13(`  \u251C ${t("priceCacheRead")}:`), v.pricing.cachedRead, prev?.pricing.cachedRead ?? null, fmtNumPrice, "/MTok", false));
       lines.push(fieldLine(pad13(`  \u251C ${t("priceCacheWrite")}:`), v.pricing.cachedWrite, prev?.pricing.cachedWrite ?? null, fmtNumPrice, "/MTok", false));
     }
-    const limitFields = [[t("priceReq5h"), m.limits.fiveHour, prev?.limits.fiveHour ?? null], [t("priceReqWeek"), m.limits.weekly, prev?.limits.weekly ?? null], [t("priceReqMonth"), m.limits.monthly, prev?.limits.monthly ?? null]];
-    for (const [fl, cur, old] of limitFields) {
-      lines.push(fieldLine(pad13(`  \u251C ${fl}:`), cur, old, fmtNumLimit, "", true));
+    const orig = m.originalLimits;
+    const limitFields = [[t("priceReq5h"), m.limits.fiveHour, orig?.fiveHour ?? prev?.limits.fiveHour ?? null, !!orig], [t("priceReqWeek"), m.limits.weekly, orig?.weekly ?? prev?.limits.weekly ?? null, !!orig], [t("priceReqMonth"), m.limits.monthly, orig?.monthly ?? prev?.limits.monthly ?? null, !!orig]];
+    for (const [fl, cur, old, isPromo] of limitFields) {
+      lines.push(fieldLine(pad13(`  \u251C ${fl}:`), cur, old, fmtNumLimit, "", true, isPromo));
+    }
+    if (m.originalUsageLimit != null && m.usageLimit != null) {
+      lines.push(fieldLine(pad13(`  \u251C ${t("priceUsage")}:`), m.usageLimit, m.originalUsageLimit, fmtNumPrice, "", true, true));
     }
     const meta = [[t("priceSdk"), m.sdk || "-"], [t("priceRetention"), m.retention || "-"], [t("priceTraining"), m.training || "-"]];
     meta.forEach(([ml, mv], i) => {
       const conn = i < meta.length - 1 ? "\u251C" : "\u2514";
       lines.push((() => {
-        var _el$10 = _$createElement2("text");
-        _$setProp2(_el$10, "selectable", false);
-        _$insert2(_el$10, () => pad13(`  ${conn} ${ml}:`) + mv);
-        _$effect2((_$p) => _$setProp2(_el$10, "fg", colors().muted, _$p));
-        return _el$10;
+        var _el$11 = _$createElement2("text");
+        _$setProp2(_el$11, "selectable", false);
+        _$insert2(_el$11, () => pad13(`  ${conn} ${ml}:`) + mv);
+        _$effect2((_$p) => _$setProp2(_el$11, "fg", colors().muted, _$p));
+        return _el$11;
       })());
     });
     return lines;
@@ -1842,56 +1904,56 @@ function PricePanel(props) {
       return termCols() >= SIDEBAR_MIN_COLS;
     },
     get children() {
-      var _el$11 = _$createElement2("box"), _el$12 = _$createElement2("text"), _el$13 = _$createElement2("span"), _el$14 = _$createElement2("span"), _el$15 = _$createElement2("b"), _el$19 = _$createElement2("span");
-      _$insertNode2(_el$11, _el$12);
-      _$use2(boxRef, _el$11);
-      _$setProp2(_el$11, "border", true);
-      _$setProp2(_el$11, "paddingLeft", 1);
-      _$setProp2(_el$11, "paddingRight", 1);
-      _$setProp2(_el$11, "flexDirection", "column");
-      _$setProp2(_el$11, "gap", 0);
-      _$setProp2(_el$11, "onSizeChange", onSizeChange);
+      var _el$12 = _$createElement2("box"), _el$13 = _$createElement2("text"), _el$14 = _$createElement2("span"), _el$15 = _$createElement2("span"), _el$16 = _$createElement2("b"), _el$20 = _$createElement2("span");
       _$insertNode2(_el$12, _el$13);
-      _$insertNode2(_el$12, _el$14);
-      _$insertNode2(_el$12, _el$19);
-      _$setProp2(_el$12, "selectable", false);
-      _$setProp2(_el$12, "onMouseUp", () => setOpen((o) => !o));
-      _$insert2(_el$13, () => open() ? "\u25BC " : "\u25B6 ");
-      _$insertNode2(_el$14, _el$15);
-      _$insert2(_el$15, () => t("priceTitle"));
-      _$insert2(_el$12, _$createComponent2(Show2, {
+      _$use2(boxRef, _el$12);
+      _$setProp2(_el$12, "border", true);
+      _$setProp2(_el$12, "paddingLeft", 1);
+      _$setProp2(_el$12, "paddingRight", 1);
+      _$setProp2(_el$12, "flexDirection", "column");
+      _$setProp2(_el$12, "gap", 0);
+      _$setProp2(_el$12, "onSizeChange", onSizeChange);
+      _$insertNode2(_el$13, _el$14);
+      _$insertNode2(_el$13, _el$15);
+      _$insertNode2(_el$13, _el$20);
+      _$setProp2(_el$13, "selectable", false);
+      _$setProp2(_el$13, "onMouseUp", () => setOpen((o) => !o));
+      _$insert2(_el$14, () => open() ? "\u25BC " : "\u25B6 ");
+      _$insertNode2(_el$15, _el$16);
+      _$insert2(_el$16, () => t("priceTitle"));
+      _$insert2(_el$13, _$createComponent2(Show2, {
         get when() {
           return sharedPricing();
         },
         get children() {
-          var _el$16 = _$createElement2("span"), _el$17 = _$createTextNode2(` (`), _el$18 = _$createTextNode2(`)`);
-          _$insertNode2(_el$16, _el$17);
-          _$insertNode2(_el$16, _el$18);
-          _$insert2(_el$16, () => sharedPricing().models.length, _el$18);
-          _$effect2((_$p) => _$setProp2(_el$16, "style", {
+          var _el$17 = _$createElement2("span"), _el$18 = _$createTextNode2(` (`), _el$19 = _$createTextNode2(`)`);
+          _$insertNode2(_el$17, _el$18);
+          _$insertNode2(_el$17, _el$19);
+          _$insert2(_el$17, () => sharedPricing().models.length, _el$19);
+          _$effect2((_$p) => _$setProp2(_el$17, "style", {
             fg: colors().muted
           }, _$p));
-          return _el$16;
+          return _el$17;
         }
-      }), _el$19);
-      _$insert2(_el$19, () => sep().slice(visualWidth((open() ? "\u25BC " : "\u25B6 ") + t("priceTitle") + (sharedPricing() ? ` (${sharedPricing().models.length})` : ""))));
-      _$insert2(_el$11, _$createComponent2(Show2, {
+      }), _el$20);
+      _$insert2(_el$20, () => sep().slice(visualWidth((open() ? "\u25BC " : "\u25B6 ") + t("priceTitle") + (sharedPricing() ? ` (${sharedPricing().models.length})` : ""))));
+      _$insert2(_el$12, _$createComponent2(Show2, {
         get when() {
           return open();
         },
         get children() {
           return [(() => {
-            var _el$20 = _$createElement2("text");
-            _$setProp2(_el$20, "selectable", false);
-            _$insert2(_el$20, () => justify(t("priceModelCol"), t("priceReqs")));
-            _$effect2((_$p) => _$setProp2(_el$20, "fg", colors().muted, _$p));
-            return _el$20;
-          })(), (() => {
             var _el$21 = _$createElement2("text");
             _$setProp2(_el$21, "selectable", false);
-            _$insert2(_el$21, sep);
+            _$insert2(_el$21, () => justify(t("priceModelCol"), t("priceReqs")));
             _$effect2((_$p) => _$setProp2(_el$21, "fg", colors().muted, _$p));
             return _el$21;
+          })(), (() => {
+            var _el$22 = _$createElement2("text");
+            _$setProp2(_el$22, "selectable", false);
+            _$insert2(_el$22, sep);
+            _$effect2((_$p) => _$setProp2(_el$22, "fg", colors().muted, _$p));
+            return _el$22;
           })(), _$createComponent2(Show2, {
             get when() {
               return priceLoading() || !sharedPricing();
@@ -1903,59 +1965,59 @@ function PricePanel(props) {
                 },
                 get fallback() {
                   return (() => {
-                    var _el$28 = _$createElement2("text");
-                    _$setProp2(_el$28, "selectable", false);
-                    _$insert2(_el$28, () => t("priceLoading"));
-                    _$effect2((_$p) => _$setProp2(_el$28, "fg", colors().muted, _$p));
-                    return _el$28;
+                    var _el$29 = _$createElement2("text");
+                    _$setProp2(_el$29, "selectable", false);
+                    _$insert2(_el$29, () => t("priceLoading"));
+                    _$effect2((_$p) => _$setProp2(_el$29, "fg", colors().muted, _$p));
+                    return _el$29;
                   })();
                 },
                 get children() {
                   return [_$memo2(() => _$memo2(() => !!listReady())() ? sharedPricing().models.filter((m) => {
                     return cfg().focusModels.length === 0 || cfg().focusModels.includes(m.id) || changedModels().get(m.id)?.has("added") === true || recentlyAdded(m.id);
                   }).map((m) => renderLimitRow(m)) : null), (() => {
-                    var _el$23 = _$createElement2("text");
-                    _$setProp2(_el$23, "selectable", false);
-                    _$insert2(_el$23, () => justify(t("priceUpdated"), new Date(sharedPricing().fetchTime).toLocaleTimeString()));
-                    _$effect2((_$p) => _$setProp2(_el$23, "fg", colors().muted, _$p));
-                    return _el$23;
+                    var _el$24 = _$createElement2("text");
+                    _$setProp2(_el$24, "selectable", false);
+                    _$insert2(_el$24, () => justify(t("priceUpdated"), new Date(sharedPricing().fetchTime).toLocaleTimeString()));
+                    _$effect2((_$p) => _$setProp2(_el$24, "fg", colors().muted, _$p));
+                    return _el$24;
                   })(), _$createComponent2(Show2, {
                     get when() {
                       return priceError();
                     },
                     get children() {
-                      var _el$24 = _$createElement2("text");
-                      _$setProp2(_el$24, "selectable", false);
-                      _$insert2(_el$24, priceError);
-                      _$effect2((_$p) => _$setProp2(_el$24, "fg", colors().error, _$p));
-                      return _el$24;
+                      var _el$25 = _$createElement2("text");
+                      _$setProp2(_el$25, "selectable", false);
+                      _$insert2(_el$25, priceError);
+                      _$effect2((_$p) => _$setProp2(_el$25, "fg", colors().error, _$p));
+                      return _el$25;
                     }
                   }), _$createComponent2(Show2, {
                     get when() {
                       return _$memo2(() => !!pricingStore())() && pricingStore().history.length > 0;
                     },
                     get children() {
-                      var _el$25 = _$createElement2("text");
-                      _$setProp2(_el$25, "selectable", false);
-                      _$insert2(_el$25, () => t("priceChangesSummary", {
+                      var _el$26 = _$createElement2("text");
+                      _$setProp2(_el$26, "selectable", false);
+                      _$insert2(_el$26, () => t("priceChangesSummary", {
                         t: pricingStore().history[0].summary.total,
                         a: pricingStore().history[0].summary.added,
                         r: pricingStore().history[0].summary.removed,
                         l: pricingStore().history[0].summary.limitChanges
                       }));
-                      _$effect2((_$p) => _$setProp2(_el$25, "fg", colors().warning, _$p));
-                      return _el$25;
+                      _$effect2((_$p) => _$setProp2(_el$26, "fg", colors().warning, _$p));
+                      return _el$26;
                     }
                   }), _$createComponent2(Show2, {
                     get when() {
                       return changedModels().size > 0;
                     },
                     get children() {
-                      var _el$26 = _$createElement2("text");
-                      _$setProp2(_el$26, "selectable", false);
-                      _$insert2(_el$26, () => t("legendChanged"));
-                      _$effect2((_$p) => _$setProp2(_el$26, "fg", colors().muted, _$p));
-                      return _el$26;
+                      var _el$27 = _$createElement2("text");
+                      _$setProp2(_el$27, "selectable", false);
+                      _$insert2(_el$27, () => t("legendChanged"));
+                      _$effect2((_$p) => _$setProp2(_el$27, "fg", colors().muted, _$p));
+                      return _el$27;
                     }
                   }), _$createComponent2(Show2, {
                     get when() {
@@ -1963,20 +2025,20 @@ function PricePanel(props) {
                     },
                     get children() {
                       return [(() => {
-                        var _el$27 = _$createElement2("text");
-                        _$setProp2(_el$27, "selectable", false);
-                        _$insert2(_el$27, () => `${t("changelogTitle")} (${new Date(pricingStore().history[0].fetchTime).toLocaleTimeString()})`);
-                        _$effect2((_$p) => _$setProp2(_el$27, "fg", colors().muted, _$p));
-                        return _el$27;
+                        var _el$28 = _$createElement2("text");
+                        _$setProp2(_el$28, "selectable", false);
+                        _$insert2(_el$28, () => `${t("changelogTitle")} (${new Date(pricingStore().history[0].fetchTime).toLocaleTimeString()})`);
+                        _$effect2((_$p) => _$setProp2(_el$28, "fg", colors().muted, _$p));
+                        return _el$28;
                       })(), _$memo2(() => pricingStore().history[0].changes.slice(0, 12).map((c) => {
                         const label = c.type === "added" ? t("typeAdded") : c.type === "removed" ? t("typeRemoved") : c.type === "pricing" ? t("typePricing") : t("typeLimits");
                         const fg = c.type === "added" ? colors().success : c.type === "removed" ? colors().error : c.type === "pricing" ? colors().primary : colors().warning;
                         return (() => {
-                          var _el$29 = _$createElement2("text");
-                          _$setProp2(_el$29, "fg", fg);
-                          _$setProp2(_el$29, "selectable", false);
-                          _$insert2(_el$29, () => `  ${label} ${abbreviateName(c.modelName, 20)}`);
-                          return _el$29;
+                          var _el$30 = _$createElement2("text");
+                          _$setProp2(_el$30, "fg", fg);
+                          _$setProp2(_el$30, "selectable", false);
+                          _$insert2(_el$30, () => `  ${label} ${abbreviateName(c.modelName, 20)}`);
+                          return _el$30;
                         })();
                       }))];
                     }
@@ -1985,11 +2047,11 @@ function PricePanel(props) {
               });
             },
             get children() {
-              var _el$22 = _$createElement2("text");
-              _$setProp2(_el$22, "selectable", false);
-              _$insert2(_el$22, () => t("priceLoading"));
-              _$effect2((_$p) => _$setProp2(_el$22, "fg", colors().muted, _$p));
-              return _el$22;
+              var _el$23 = _$createElement2("text");
+              _$setProp2(_el$23, "selectable", false);
+              _$insert2(_el$23, () => t("priceLoading"));
+              _$effect2((_$p) => _$setProp2(_el$23, "fg", colors().muted, _$p));
+              return _el$23;
             }
           })];
         }
@@ -2002,10 +2064,10 @@ function PricePanel(props) {
         }, _v$6 = {
           fg: colors().muted
         };
-        _v$3 !== _p$.e && (_p$.e = _$setProp2(_el$11, "borderColor", _v$3, _p$.e));
-        _v$4 !== _p$.t && (_p$.t = _$setProp2(_el$13, "style", _v$4, _p$.t));
-        _v$5 !== _p$.a && (_p$.a = _$setProp2(_el$14, "style", _v$5, _p$.a));
-        _v$6 !== _p$.o && (_p$.o = _$setProp2(_el$19, "style", _v$6, _p$.o));
+        _v$3 !== _p$.e && (_p$.e = _$setProp2(_el$12, "borderColor", _v$3, _p$.e));
+        _v$4 !== _p$.t && (_p$.t = _$setProp2(_el$14, "style", _v$4, _p$.t));
+        _v$5 !== _p$.a && (_p$.a = _$setProp2(_el$15, "style", _v$5, _p$.a));
+        _v$6 !== _p$.o && (_p$.o = _$setProp2(_el$20, "style", _v$6, _p$.o));
         return _p$;
       }, {
         e: void 0,
@@ -2013,7 +2075,7 @@ function PricePanel(props) {
         a: void 0,
         o: void 0
       });
-      return _el$11;
+      return _el$12;
     }
   });
 }

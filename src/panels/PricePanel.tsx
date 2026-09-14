@@ -203,7 +203,9 @@ export function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi })
     const cats = changedModels().get(m.id)
     const expanded = expandedId() === m.id
     const name = abbreviateName(m.name, 18)
-    const req = m.usageLimit != null ? `$${m.usageLimit}` : "\u2014"
+    const cap = m.usageLimit != null ? `$${m.usageLimit}` : ""
+    const badge = m.promo ? (m.promo.multiplier != null ? `${m.promo.multiplier}x` : "*") : ""
+    const req = badge + cap || "\u2014"
     // 仅用颜色区分，不改缩进，名称始终与表头对齐
     // 新增=绿色；价格变化=主色；限额/用量上限变化=橙色；普通行=常规色
     const fg = cats?.has("added") ? colors().success
@@ -232,7 +234,7 @@ export function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi })
     // 0 显示为"—"（无数据）；负数如实显示（防御：差值模拟等场景）
     const fmtNumLimit = (n: number) => (n === 0 ? "\u2014" : n.toLocaleString("en-US"))
     const availW = Math.max(12, panelWidth() - 4)
-    const fieldLine = (labelPad: string, cur: number | null, old: number | null, numPart: (n: number) => string, unit: string, increaseIsGood: boolean): JSX.Element => {
+    const fieldLine = (labelPad: string, cur: number | null, old: number | null, numPart: (n: number) => string, unit: string, increaseIsGood: boolean, oldIsPromo = false): JSX.Element => {
       if (cur == null) {
         return <text fg={colors().muted} selectable={false}>{labelPad + "-"}</text>
       }
@@ -244,7 +246,7 @@ export function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi })
       const good = increaseIsGood === up
       const curFg = good ? colors().success : colors().error
       const arrow = up ? " \u2191" : " \u2193"
-      const oldSnippet = `（旧${numPart(old)}）`
+      const oldSnippet = oldIsPromo ? t("priceWas", { v: numPart(old) }) : t("pricePrev", { v: numPart(old) })
       // 方案A：显示旧值时省略箭头（方向由 旧值vs当前值+颜色 表达）；仅当无箭头也放不下
       // 时才回退为"箭头+当前值"（无旧值），保证不折行
       const showOld = visualWidth(labelPad) + visualWidth(curText + oldSnippet + unit) <= availW
@@ -260,6 +262,11 @@ export function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi })
     }
     const pad13 = (s: string) => visualPadEnd(s, 10)
     const lines: JSX.Element[] = []
+    if (m.promo) {
+      const labelPrefix = `  \u251c ${t("pricePromoLabel")}: `
+      const labelMax = Math.max(4, availW - visualWidth(labelPrefix))
+      lines.push(<text fg={colors().warning} selectable={false}>{labelPrefix + abbreviateName(m.promo.label, labelMax)}</text>)
+    }
     const tiers = m.variants
     const hasTiers = tiers.length > 1
 
@@ -285,13 +292,18 @@ export function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi })
       lines.push(fieldLine(pad13(`  \u251c ${t("priceCacheWrite")}:`), v.pricing.cachedWrite, prev?.pricing.cachedWrite ?? null, fmtNumPrice, "/MTok", false))
     }
 
-    const limitFields: [string, number, number | null][] = [
-      [t("priceReq5h"), m.limits.fiveHour, prev?.limits.fiveHour ?? null],
-      [t("priceReqWeek"), m.limits.weekly, prev?.limits.weekly ?? null],
-      [t("priceReqMonth"), m.limits.monthly, prev?.limits.monthly ?? null],
+    const orig = m.originalLimits
+    const limitFields: [string, number, number | null, boolean][] = [
+      [t("priceReq5h"), m.limits.fiveHour, orig?.fiveHour ?? prev?.limits.fiveHour ?? null, !!orig],
+      [t("priceReqWeek"), m.limits.weekly, orig?.weekly ?? prev?.limits.weekly ?? null, !!orig],
+      [t("priceReqMonth"), m.limits.monthly, orig?.monthly ?? prev?.limits.monthly ?? null, !!orig],
     ]
-    for (const [fl, cur, old] of limitFields) {
-      lines.push(fieldLine(pad13(`  \u251c ${fl}:`), cur, old, fmtNumLimit, "", true))
+    for (const [fl, cur, old, isPromo] of limitFields) {
+      lines.push(fieldLine(pad13(`  \u251c ${fl}:`), cur, old, fmtNumLimit, "", true, isPromo))
+    }
+
+    if (m.originalUsageLimit != null && m.usageLimit != null) {
+      lines.push(fieldLine(pad13(`  \u251c ${t("priceUsage")}:`), m.usageLimit, m.originalUsageLimit, fmtNumPrice, "", true, true))
     }
 
     const meta: [string, string][] = [
