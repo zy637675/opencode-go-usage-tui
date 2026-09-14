@@ -15,6 +15,7 @@ Bilingual UI (Chinese / English) — switch with `/go-lang`, or pick a language 
 - **Two independent panels**: `Go Usage` (quota percentage + progress bar) + `Model Limits`, each collapsible independently
 - **Model limits at a glance**: collapsed rows show each model's usage cap ($); click a row to expand pricing details and full request caps (5h / weekly / monthly)
 - **Tiered pricing display**: models priced by context tiers (e.g. GPT 5.6 Luna ≤272K / >272K, DeepSeek V4 Off-Peak / Peak) list input/output/cache prices per tier
+- **Limited-time promo**: for promo models, collapsed rows show the multiplier before the cap (e.g. `4x$60`); expanded details show a "Limited boost" label and per-tier "original → promo" values (e.g. `26,000 (was 6,500)`, `$60 (was $15)`), with the end date as digits (`End 9.20`)
 - **Change highlights & changelog**: added=green, price change=blue, limit change=orange; expand to see ↑/↓ arrows per tier; recent change details listed at panel bottom
 - **Focused models**: use `/go-settings` to whitelist only the models you care about
 - **Adjustable refresh intervals**: set usage and limit refresh intervals via `/go-settings` (in seconds)
@@ -132,13 +133,14 @@ The cookie is valid for about 1 year; get a new one after it expires.
 - Click the panel title to collapse/expand
 - Each of 5h / Weekly / Monthly usage has a "Show details" toggle: lists per-model occupied %, usage ($) and quota ($); multiple ranges can stay expanded at once
 - Panels auto-hide when the terminal is too narrow (< 90 columns) and restore when widened
-- The panel title shows the current plugin version (e.g. `v1.4.0`)
+- The panel title shows the current plugin version (e.g. `v1.4.1`)
 
 ## Model request limits panel
 
-- Collapsed rows: `model name + usage cap ($)`, justified and never wrapped; click any row to expand details
+- Collapsed rows: `model name + usage cap ($)` (a multiplier is prefixed for promo models, e.g. `4x$60`), justified and never wrapped; click any row to expand details
 - Expanded details (line-by-line list):
-  - Pricing — tiered models list input/output/cache-read/cache-write ($/MTok) per tier, with ↑/↓ arrows on price changes
+  - Limited boost — promo models show a "Limited boost" label (multiplier and end date, e.g. `4x · End 9.20`) and per-tier "original → promo" values (e.g. `26,000 (was 6,500)`, `$60 (was $15)`)
+  - Pricing — tiered models listed input/output/cache-read/cache-write ($/MTok) per tier, with ↑/↓ arrows on price changes
   - Request caps — full exact request counts for per-5h / weekly / monthly (thousands separators, e.g. `2,050`)
   - Metadata — SDK, data retention, training usage
 - Scraped live from opencode.ai/docs/go (public data, no login)

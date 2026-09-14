@@ -2,6 +2,15 @@
 
 All notable changes to opencode-go-usage-tui. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.4.1]
+### Added
+- Limited-time promo display: for promo models, collapsed rows show the multiplier before the usage cap (e.g. `4x$60`); expanded details show a "Limited boost" label and per-tier "original → promo" values (e.g. `26,000 (was 6,500)`, `$60 (was $15)`).
+- Promo end date shown as digits (`End 9.20`) for at-a-glance reading.
+### Fixed
+- TUI crash when expanding a model with promo annotations: the official page marks original values and promo copy with `<del>`/`<small>`/`<br>`, which got concatenated into model names/numbers, breaking the match with the price table (zero price tiers) and dereferencing undefined at render time.
+- `/go-changes` list bounced back to the top when scrolling: all options shared the same `value`, so `DialogSelect` could not locate the scroll anchor and every row was highlighted at once.
+- Expanded details now degrade gracefully (no crash) when a model has no price tiers.
+
 ## [1.4.0]
 ### Added
 - Data-source adapter layer (`src/sources.ts`): decouples data sources from panels, enabling a smooth switch to an official API later.

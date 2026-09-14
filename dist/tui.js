@@ -295,7 +295,7 @@ try {
 }
 
 // src/helpers.ts
-var VERSION = "1.4.0";
+var VERSION = "1.4.1";
 function formatReset(sec) {
   if (sec <= 0) return t("resetDone");
   const d = Math.floor(sec / 86400);
