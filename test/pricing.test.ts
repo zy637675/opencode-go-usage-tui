@@ -49,3 +49,24 @@ test("限额表促销标注（<del>/<br>/<small>）不污染模型名与数值",
   expect(m!.limits.monthly).toBe(130000)
   expect(m!.usageLimit).toBe(60)
 })
+
+test("限时翻倍促销：解析倍数/截止与各档原值", () => {
+  const data = parsePricingHtml(html)
+  const m = data.models.find((x) => x.id === "deepseek-v4-1-flash")!
+  expect(m).toBeDefined()
+  expect(m.promo?.multiplier).toBe(4)
+  expect(m.promo?.label).toContain("Sep 20")
+  expect(m.originalLimits?.fiveHour).toBe(6500)
+  expect(m.limits.fiveHour).toBe(26000)
+  expect(m.originalUsageLimit).toBe(15)
+  expect(m.usageLimit).toBe(60)
+  expect(m.variants.length).toBe(2)
+})
+
+test("无促销模型 promo 为 null", () => {
+  const data = parsePricingHtml(html)
+  const m = data.models.find((x) => x.id === "deepseek-v4-pro")!
+  expect(m.promo).toBeNull()
+  expect(m.originalLimits).toBeNull()
+  expect(m.originalUsageLimit).toBeNull()
+})
