@@ -61,12 +61,20 @@ export interface PricingStore {
 
 function cleanText(html: string): string {
   return html
+    // 官方用 <del> 标示被替换的旧值、<small> 标示促销/说明小字——二者都不属于当前值；
+    // <br> 是模型名/数值的换行分隔（如名称与 "4x · Ends Sep 20"）。若不处理，
+    // 名称会被拼接成 "DeepSeek V4.1 Flash4x · Ends Sep 20" 而无法与价格表匹配
+    // （展开详情时 TUI 崩溃），数值也会被拼成 650026000 等错误值。
+    .replace(/<(del|s|strike)[^>]*>[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<small[^>]*>[\s\S]*?<\/small>/gi, " ")
+    .replace(/<br\s*\/?>/gi, " ")
     .replace(/<[^>]+>/g, "")
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&nbsp;/g, " ")
     .replace(/&#x27;|&#39;/g, "'")
+    .replace(/\s+/g, " ")
     .trim()
 }
 

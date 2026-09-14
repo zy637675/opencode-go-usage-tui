@@ -32,3 +32,20 @@ test("表头驱动列映射：打乱/重排也能识别关键列", () => {
   const withPrices = data.models.filter((m) => m.pricing.input != null && m.pricing.output != null)
   expect(withPrices.length).toBeGreaterThan(3)
 })
+
+// 回归：限额表用 <br>/<small> 给模型名挂促销文案（如 "4x · Ends Sep 20"），
+// 用 <del>旧值</del> 标示原限额。若 cleanText 不处理这些标签，模型名会被
+// 拼成 "DeepSeek V4.1 Flash4x · Ends Sep 20" 而与价格表失配（variants 为空，
+// 展开详情时 TUI 崩溃），数值也会被拼成 650026000。
+test("限额表促销标注（<del>/<br>/<small>）不污染模型名与数值", () => {
+  const data = parsePricingHtml(html)
+  const m = data.models.find((x) => x.id === "deepseek-v4-1-flash")
+  expect(m).toBeDefined()
+  expect(m!.name).not.toContain("Ends")
+  expect(m!.name).not.toContain("4x")
+  expect(m!.variants.length).toBeGreaterThan(0)
+  expect(m!.limits.fiveHour).toBe(26000)
+  expect(m!.limits.weekly).toBe(65000)
+  expect(m!.limits.monthly).toBe(130000)
+  expect(m!.usageLimit).toBe(60)
+})

@@ -263,7 +263,10 @@ export function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi })
     const tiers = m.variants
     const hasTiers = tiers.length > 1
 
-    if (hasTiers) {
+    if (tiers.length === 0) {
+      // 防御：解析异常导致无任何档位时优雅降级，绝不解引用 undefined（否则整个 TUI 崩溃）
+      lines.push(<text fg={colors().muted} selectable={false}>{`  \u251c ${t("noData")}`}</text>)
+    } else if (hasTiers) {
       tiers.forEach((v, ti) => {
         const isLastTier = ti === tiers.length - 1
         lines.push(<text fg={colors().muted} selectable={false}>{`  \u251c ${t("priceTier")}: ${v.label}`}</text>)
