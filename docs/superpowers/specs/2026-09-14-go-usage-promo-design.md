@@ -44,9 +44,9 @@
 
 ```ts
 export interface PromoInfo {
-  label: string            // 原文，如 "4x · Ends Sep 20"
+  label: string            // 规范化文本（英文月份转数字），如 "4x · End 9.20"
   multiplier: number | null // 尽力提取，如 4
-  endsAt: string | null     // 尽力提取，如 "Sep 20"
+  endsAt: string | null     // 尽力提取并规范化，如 "9.20"
 }
 
 export interface ModelPrice {
@@ -108,7 +108,7 @@ DeepSeek V4.1 Flash          4x$60 ▸
 
 ```
 DeepSeek V4.1 Flash               4x$60 ▸
-  ├ 限时翻倍: 4x · Ends Sep 20
+  ├ 限时翻倍: 4x · End 9.20
   ├ In:        $0.15/MTok
   ├ Out:       $0.60/MTok
   ├ Cache In:  $0.003/MTok

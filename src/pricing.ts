@@ -87,6 +87,15 @@ function cleanText(html: string): string {
     .trim()
 }
 
+const MONTH_NUM: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 }
+
+// 促销文案的英文日期改为数字（Ends Sep 20 → End 9.20），一眼可读
+function normalizePromoText(s: string): string {
+  return s
+    .replace(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})\b/gi, (_, mon: string, day: string) => `${MONTH_NUM[mon.toLowerCase()]}.${day}`)
+    .replace(/\bEnds\b/gi, "End")
+}
+
 function parsePrice(str: string): number | null {
   const s = (str || "").trim()
   if (!s || /^(-|null|n\/a|—|–)$/i.test(s)) return null
@@ -331,7 +340,7 @@ export function parsePricingHtml(html: string): PricingData {
     const mulM = note ? note.match(/^\s*(\d+(?:\.\d+)?)\s*[x×]/i) : null
     const endM = note ? note.match(/(?:ends?|until|至|止)\s*(.+)$/i) : null
     const promo: PromoInfo | null = note
-      ? { label: note, multiplier: mulM ? Number(mulM[1]) : null, endsAt: endM ? endM[1].trim() : null }
+      ? { label: normalizePromoText(note), multiplier: mulM ? Number(mulM[1]) : null, endsAt: endM ? normalizePromoText(endM[1].trim()) : null }
       : null
     const hasOrig = row[l5].original || row[lWeek].original || row[lMonth].original
     const originalLimits = hasOrig

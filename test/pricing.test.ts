@@ -55,7 +55,9 @@ test("限时翻倍促销：解析倍数/截止与各档原值", () => {
   const m = data.models.find((x) => x.id === "deepseek-v4-1-flash")!
   expect(m).toBeDefined()
   expect(m.promo?.multiplier).toBe(4)
-  expect(m.promo?.label).toContain("Sep 20")
+  expect(m.promo?.label).toContain("9.20")
+  expect(m.promo?.label).not.toContain("Sep")
+  expect(m.promo?.endsAt).toBe("9.20")
   expect(m.originalLimits?.fiveHour).toBe(6500)
   expect(m.limits.fiveHour).toBe(26000)
   expect(m.originalUsageLimit).toBe(15)

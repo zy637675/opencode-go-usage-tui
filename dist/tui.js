@@ -636,6 +636,10 @@ var PRICING_FILE = join2(PRICING_DIR, "go-pricing-data.json");
 function cleanText(html) {
   return html.replace(/<(del|s|strike)[^>]*>[\s\S]*?<\/\1>/gi, " ").replace(/<small[^>]*>[\s\S]*?<\/small>/gi, " ").replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ").replace(/&#x27;|&#39;/g, "'").replace(/\s+/g, " ").trim();
 }
+var MONTH_NUM = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+function normalizePromoText(s) {
+  return s.replace(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})\b/gi, (_, mon, day) => `${MONTH_NUM[mon.toLowerCase()]}.${day}`).replace(/\bEnds\b/gi, "End");
+}
 function parsePrice(str) {
   const s = (str || "").trim();
   if (!s || /^(-|null|n\/a|—|–)$/i.test(s)) return null;
@@ -835,7 +839,7 @@ function parsePricingHtml(html) {
     const note = row[lName].note;
     const mulM = note ? note.match(/^\s*(\d+(?:\.\d+)?)\s*[x×]/i) : null;
     const endM = note ? note.match(/(?:ends?|until|至|止)\s*(.+)$/i) : null;
-    const promo = note ? { label: note, multiplier: mulM ? Number(mulM[1]) : null, endsAt: endM ? endM[1].trim() : null } : null;
+    const promo = note ? { label: normalizePromoText(note), multiplier: mulM ? Number(mulM[1]) : null, endsAt: endM ? normalizePromoText(endM[1].trim()) : null } : null;
     const hasOrig = row[l5].original || row[lWeek].original || row[lMonth].original;
     const originalLimits = hasOrig ? {
       fiveHour: parseCount(row[l5].original ?? ""),
