@@ -2089,6 +2089,26 @@ import { insert as _$insert3 } from "@opentui/solid";
 import { setProp as _$setProp3 } from "@opentui/solid";
 import { createElement as _$createElement3 } from "@opentui/solid";
 import { createComponent as _$createComponent3 } from "@opentui/solid";
+
+// src/changelog.ts
+function buildChangeLogOptions(history, limit, typeLabel, fieldLabel, emptyText) {
+  const options = [];
+  let seq = 0;
+  for (const h of history.slice(0, limit)) {
+    const d = new Date(h.fetchTime);
+    const pad = (n) => String(n).padStart(2, "0");
+    const time = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    options.push({ title: `${time}  (${h.summary.total})`, value: `h${seq++}` });
+    for (const c of h.changes) {
+      const detail = (c.changes ?? []).slice(0, 3).map((x) => `${fieldLabel(x.field)} ${x.oldValue ?? "-"}\u2192${x.newValue ?? "-"}`).join("  ");
+      options.push({ title: `  [${typeLabel(c.type)}] ${c.modelName}${detail ? "  " + detail : ""}`, value: `c${seq++}` });
+    }
+  }
+  if (!options.length) options.push({ title: emptyText, value: "empty" });
+  return options;
+}
+
+// src/ui/dialogs.tsx
 function runConfigDialog(api, dialog) {
   dialog?.replace(() => _$createComponent3(api.ui.DialogPrompt, {
     get title() {
@@ -2349,28 +2369,8 @@ function runChangesDialog(api, dialog) {
     };
     return map[key] ?? key;
   };
-  const options = [];
-  for (const h of store.history.slice(0, limit)) {
-    const d = new Date(h.fetchTime);
-    const pad = (n) => String(n).padStart(2, "0");
-    const time = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-    options.push({
-      title: `${time}  (${h.summary.total})`,
-      value: "noop"
-    });
-    for (const c of h.changes) {
-      const label = c.type === "added" ? t("typeAdded") : c.type === "removed" ? t("typeRemoved") : c.type === "pricing" ? t("typePricing") : t("typeLimits");
-      const detail = (c.changes ?? []).slice(0, 3).map((x) => `${fieldLabel(x.field)} ${x.oldValue ?? "-"}\u2192${x.newValue ?? "-"}`).join("  ");
-      options.push({
-        title: `  [${label}] ${c.modelName}${detail ? "  " + detail : ""}`,
-        value: "noop"
-      });
-    }
-  }
-  if (!options.length) options.push({
-    title: t("priceChartEmpty"),
-    value: "noop"
-  });
+  const typeLabel = (type) => type === "added" ? t("typeAdded") : type === "removed" ? t("typeRemoved") : type === "pricing" ? t("typePricing") : t("typeLimits");
+  const options = buildChangeLogOptions(store.history, limit, typeLabel, fieldLabel, t("priceChartEmpty"));
   dialog?.replace(() => _$createComponent3(api.ui.DialogSelect, {
     get title() {
       return t("changelogTitle");

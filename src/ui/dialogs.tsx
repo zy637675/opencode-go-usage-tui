@@ -4,6 +4,7 @@ import { loadConfig, saveConfig, KV_PREFIX } from "../config"
 import { t, langCode, setLangCode, setConfigTick, sharedPricing } from "../state"
 import { kvTryGet, kvTrySet, toastTry } from "../helpers"
 import { loadPricingStore } from "../pricing"
+import { buildChangeLogOptions } from "../changelog"
 import { LANG_META } from "../i18n"
 import type { LangCode } from "../i18n"
 
@@ -200,24 +201,11 @@ export function runChangesDialog(api: TuiPluginApi, dialog: any): void {
     }
     return map[key] ?? key
   }
-  const options: { title: string; value: string }[] = []
-  for (const h of store.history.slice(0, limit)) {
-    const d = new Date(h.fetchTime)
-    const pad = (n: number) => String(n).padStart(2, "0")
-    const time = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-    options.push({ title: `${time}  (${h.summary.total})`, value: "noop" })
-    for (const c of h.changes) {
-      const label = c.type === "added" ? t("typeAdded")
-        : c.type === "removed" ? t("typeRemoved")
-        : c.type === "pricing" ? t("typePricing")
-        : t("typeLimits")
-      const detail = (c.changes ?? []).slice(0, 3)
-        .map((x) => `${fieldLabel(x.field)} ${x.oldValue ?? "-"}\u2192${x.newValue ?? "-"}`)
-        .join("  ")
-      options.push({ title: `  [${label}] ${c.modelName}${detail ? "  " + detail : ""}`, value: "noop" })
-    }
-  }
-  if (!options.length) options.push({ title: t("priceChartEmpty"), value: "noop" })
+  const typeLabel = (type: string): string => type === "added" ? t("typeAdded")
+    : type === "removed" ? t("typeRemoved")
+    : type === "pricing" ? t("typePricing")
+    : t("typeLimits")
+  const options = buildChangeLogOptions(store.history, limit, typeLabel, fieldLabel, t("priceChartEmpty"))
   dialog?.replace(() => (
     <api.ui.DialogSelect
       title={t("changelogTitle")}
