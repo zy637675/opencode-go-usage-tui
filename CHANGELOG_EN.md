@@ -2,6 +2,13 @@
 
 All notable changes to opencode-go-usage-tui. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.4.2]
+### Fixed
+- Adapted to the official console revamp: usage now reads from `GET /console/api/go/status` (the old `/_server` RPC is gone — 404 or SPA HTML), authenticated with the `__Host-console_session` cookie and `x-org-id` for the workspace.
+- Quota is now computed from `microCents` (`used/limit`); when the monthly meter has no `resetsAt`, the subscription period end is used as a fallback.
+- The per-model usage breakdown endpoint was removed by the official site; "Show details" now shows "No data" instead of "Query failed".
+- `/go-config` guidance and docs now point to `__Host-console_session` (the old `auth` cookie no longer works).
+
 ## [1.4.1]
 ### Added
 - Limited-time promo display: for promo models, collapsed rows show the multiplier before the usage cap (e.g. `4x$60`); expanded details show a "Limited boost" label and per-tier "original → promo" values (e.g. `26,000 (was 6,500)`, `$60 (was $15)`).

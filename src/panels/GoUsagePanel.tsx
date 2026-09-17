@@ -155,7 +155,7 @@ export function GoUsagePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi 
   const renderModelUsageTable = (range: "rolling" | "weekly" | "monthly"): JSX.Element[] => {
     const st = modelUsage()[range]
     if (st === undefined) return [<text fg={colors().muted} selectable={false}>{t("loading")}</text>]
-    if (st === null) return [<text fg={colors().muted} selectable={false}>{t("queryFailed")}</text>]
+    if (st === null) return [<text fg={colors().muted} selectable={false}>{t("noData")}</text>]
     if (st.rows.length === 0) return [<text fg={colors().muted} selectable={false}>{t("noData")}</text>]
     try {
       // 模型块布局：名称+占用%一行，用量/配额各缩进一行（内容短、永不换行）

@@ -63,7 +63,7 @@ npm install -g opencode-go-usage-tui
 按提示输入两项（每人不同，需登录 opencode.ai 获取）：
 
 1. **workspace_id**：`wrk_` 开头，在 opencode.ai 控制台 URL 中获取
-2. **auth cookie**：浏览器 F12 → Application → Cookies → opencode.ai → 复制 `auth` 的值（`Fe26.2*` 开头）
+2. **控制台会话 cookie**：浏览器 F12 → Application → Cookies → opencode.ai → 复制 `__Host-console_session` 的值
 
 配置保存在 `~/.config/opencode/`：
 
@@ -89,7 +89,7 @@ npm install -g opencode-go-usage-tui
 ```json
 {
   "workspace_id": "wrk_xxxxxxxxxxxx",
-  "cookie": "Fe26.2*...",
+  "cookie": "__Host-console_session 的值",
   "ui": {
     "usage_panel": true,
     "price_panel": true
@@ -115,13 +115,15 @@ npm install -g opencode-go-usage-tui
 
 以上字段均可用环境变量覆盖（优先级更高）：`OPENCODE_GO_HISTORY_LIMIT`、`OPENCODE_GO_DOCS_URL`、`OPENCODE_GO_USAGE_ENDPOINT`、`OPENCODE_GO_USAGE_SERVER_ID`、`OPENCODE_GO_DETAILS_SERVER_ID`。
 
-## 获取 auth cookie
+## 获取控制台会话 cookie
 
-1. Chrome 登录 opencode.ai
+1. Chrome 登录 opencode.ai 控制台
 2. 按 F12 打开开发者工具 → Application → Cookies → 选中 opencode.ai
-3. 找到 `auth` 一项，复制 Value 值
+3. 找到 `__Host-console_session` 一项，复制 Value 值
 
-Cookie 有效期约 1 年，过期后重新获取。
+会话有有效期，过期后按上述步骤重新获取。
+
+> ℹ️ 官方控制台改版后，用量改由 `GET /console/api/go/status` 提供（认证使用 `__Host-console_session`），旧的 `auth` cookie 与 `/_server` 接口已失效。
 
 ## 使用
 

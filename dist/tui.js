@@ -34,9 +34,9 @@ var ZH_T = {
   wsPromptTitle: "\u8F93\u5165 workspace_id",
   wsPromptDesc: "\u5728 opencode.ai \u63A7\u5236\u53F0 URL \u4E2D\u83B7\u53D6\uFF08wrk_ \u5F00\u5934\uFF09",
   wsPlaceholder: "wrk_xxxxxxxxxxxx",
-  cookiePromptTitle: "\u8F93\u5165 auth cookie",
-  cookiePromptDesc: "\u767B\u5F55 opencode.ai \u540E\uFF0C\u6D4F\u89C8\u5668 F12 \u2192 Application \u2192 Cookies \u2192 opencode.ai \u2192 \u590D\u5236 auth \u7684\u503C",
-  cookiePlaceholder: "Fe26.2*...",
+  cookiePromptTitle: "\u8F93\u5165\u63A7\u5236\u53F0\u4F1A\u8BDD cookie",
+  cookiePromptDesc: "\u767B\u5F55 opencode.ai \u63A7\u5236\u53F0\u540E\uFF0CF12 \u2192 Application \u2192 Cookies \u2192 opencode.ai \u2192 \u590D\u5236 __Host-console_session \u7684\u503C",
+  cookiePlaceholder: "__Host-console_session \u7684\u503C",
   configSaved: "Go \u7528\u91CF\u914D\u7F6E\u5DF2\u4FDD\u5B58",
   langTitle: "\u663E\u793A\u8BED\u8A00",
   langCmdTitle: "Go Usage: Language",
@@ -141,9 +141,9 @@ var EN_T = {
   wsPromptTitle: "Enter workspace_id",
   wsPromptDesc: "Get it from the opencode.ai console URL (starts with wrk_)",
   wsPlaceholder: "wrk_xxxxxxxxxxxx",
-  cookiePromptTitle: "Enter auth cookie",
-  cookiePromptDesc: "After logging into opencode.ai, press F12 \u2192 Application \u2192 Cookies \u2192 opencode.ai \u2192 copy the auth value",
-  cookiePlaceholder: "Fe26.2*...",
+  cookiePromptTitle: "Enter console session cookie",
+  cookiePromptDesc: "After logging into the opencode.ai console, press F12 \u2192 Application \u2192 Cookies \u2192 opencode.ai \u2192 copy the __Host-console_session value",
+  cookiePlaceholder: "__Host-console_session value",
   configSaved: "Go usage config saved",
   langTitle: "Display language",
   langCmdTitle: "Go Usage: Language",
@@ -295,7 +295,7 @@ try {
 }
 
 // src/helpers.ts
-var VERSION = "1.4.1";
+var VERSION = "1.4.2";
 function formatReset(sec) {
   if (sec <= 0) return t("resetDone");
   const d = Math.floor(sec / 86400);
@@ -500,11 +500,8 @@ import { createSignal as createSignal3, createEffect as createEffect2, onMount, 
 
 // src/api.ts
 var REQUEST_TIMEOUT = 1e4;
-var DEFAULT_USAGE_ENDPOINT = "https://opencode.ai/_server";
-var DEFAULT_USAGE_AGG_ID = "c7389bd0e731f80f49593e5ee53835475f4e28594dd6bd83eb229bab753498cd";
-var DEFAULT_USAGE_DETAILS_ID = "ba154d05c4028a885b8c753f9def7e45d87eb982e65fa8b14254cbe636168914";
-var USAGE_AGG_ID = DEFAULT_USAGE_AGG_ID;
-var USAGE_DETAILS_ID = DEFAULT_USAGE_DETAILS_ID;
+var DEFAULT_API_BASE = "https://opencode.ai";
+var GO_STATUS_PATH = "/console/api/go/status";
 var UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
 async function fetchWithTimeout(url, opts, ms, externalSignal) {
   const ctrl = new AbortController();
@@ -519,112 +516,60 @@ async function fetchWithTimeout(url, opts, ms, externalSignal) {
     externalSignal?.removeEventListener("abort", onAbort);
   }
 }
-async function fetchUsage(workspaceId, authCookie, signal) {
-  if (!workspaceId || !authCookie) return { error: "not_configured" };
+function meterToUsage(meter, fallbackResetsAt) {
+  if (!meter) return null;
+  const limit = Number(meter.limitMicroCents);
+  const used = Number(meter.usedMicroCents);
+  if (!limit || !isFinite(limit) || !isFinite(used)) return null;
+  const resetsAt = meter.resetsAt || fallbackResetsAt;
+  const resetMs = resetsAt ? new Date(resetsAt).getTime() - Date.now() : 0;
+  const resetInSec = resetMs > 0 ? Math.round(resetMs / 1e3) : 0;
+  const usagePercent = Math.round(used / limit * 1e3) / 10;
+  return { usagePercent, resetInSec };
+}
+function parseGoStatus(raw) {
   try {
-    const res = await fetchWithTimeout(
-      loadConfig().usageEndpoint || DEFAULT_USAGE_ENDPOINT,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-server-id": loadConfig().usageServerId || USAGE_AGG_ID,
-          "x-server-instance": "go-usage-tui",
-          "cookie": `auth=${authCookie}`,
-          "user-agent": UA
-        },
-        body: JSON.stringify({
-          t: { t: 9, i: 0, l: 1, a: [{ t: 1, s: workspaceId }], o: 0 },
-          f: 31,
-          m: []
-        })
-      },
-      REQUEST_TIMEOUT,
-      signal
-    );
-    const text = await res.text();
-    if (!res.ok) {
-      if (res.status === 302) return { error: "cookie_expired" };
-      return null;
-    }
-    if (text.includes("/auth/authorize") || text.includes("location")) {
-      return { error: "cookie_expired" };
-    }
-    const extract = (key) => {
-      const m = text.match(new RegExp(`${key}:[^}]*?\\{status:"[^"]*",resetInSec:(\\d+),usagePercent:([\\d.]+)`));
-      if (!m) return null;
-      return { resetInSec: Number(m[1]), usagePercent: Number(m[2]) };
-    };
-    const rollingUsage = extract("rollingUsage");
-    const weeklyUsage = extract("weeklyUsage");
-    const monthlyUsage = extract("monthlyUsage");
+    const j = JSON.parse(raw);
+    const meters = j?.access?.meters;
+    if (!meters) return null;
+    const fallback = j?.access?.endsAt;
+    const rollingUsage = meterToUsage(meters.fiveHour, fallback);
+    const weeklyUsage = meterToUsage(meters.week, fallback);
+    const monthlyUsage = meterToUsage(meters.month, fallback);
     if (!rollingUsage || !weeklyUsage || !monthlyUsage) return null;
     return { rollingUsage, weeklyUsage, monthlyUsage };
   } catch {
     return null;
   }
 }
-async function fetchUsageBreakdown(workspaceId, authCookie, range, signal) {
-  if (!workspaceId || !authCookie) return null;
-  const args = { t: { t: 9, i: 0, l: 2, a: [{ t: 1, s: workspaceId }, { t: 1, s: range }], o: 0 }, f: 31, m: [] };
+async function fetchUsage(workspaceId, sessionCookie, signal) {
+  if (!workspaceId || !sessionCookie) return { error: "not_configured" };
+  const base = DEFAULT_API_BASE;
   try {
     const res = await fetchWithTimeout(
-      loadConfig().usageEndpoint || DEFAULT_USAGE_ENDPOINT,
+      `${base}${GO_STATUS_PATH}`,
       {
-        method: "POST",
+        method: "GET",
         headers: {
-          "content-type": "application/json",
-          "x-server-id": loadConfig().detailsServerId || USAGE_DETAILS_ID,
-          "x-server-instance": "go-usage-tui",
-          "cookie": `auth=${authCookie}`,
+          "accept": "application/json",
+          "x-org-id": workspaceId,
+          "cookie": `__Host-console_session=${sessionCookie}`,
           "user-agent": UA
-        },
-        body: JSON.stringify(args)
+        }
       },
-      8e3,
+      REQUEST_TIMEOUT,
       signal
     );
+    if (res.status === 401 || res.status === 403) return { error: "cookie_expired" };
     if (!res.ok) return null;
     const text = await res.text();
-    const usageM = text.match(/usage:(\d+)/);
-    const limitM = text.match(/limit:(\d+)/);
-    const pctM = text.match(/usagePercent:([\d.]+)/);
-    const rows = [];
-    let pos = 0;
-    let guard = 0;
-    while (guard++ < 200) {
-      const s = text.indexOf('{model:"', pos);
-      if (s < 0) break;
-      const e = text.indexOf("}", s);
-      if (e < 0 || e - s > 600) break;
-      const block = text.slice(s, e + 1);
-      const nm = block.match(/model:"([^"]*)"/);
-      const name = block.match(/name:"([^"]*)"/)?.[1];
-      const cost = block.match(/cost:([\d.]+)/)?.[1];
-      const qc = block.match(/quotaCost:([\d.]+)/)?.[1];
-      const mul = block.match(/multiplier:([\d.]+)/)?.[1];
-      const est = block.match(/estimated:(!?\w+)/)?.[1];
-      const contrib = block.match(/contributionPercent:([\d.]+)/)?.[1];
-      if (nm && name != null && cost != null) {
-        rows.push({
-          model: nm[1],
-          name,
-          cost: Number(cost),
-          quotaCost: qc ? Number(qc) : 0,
-          multiplier: mul ? Number(mul) : 1,
-          estimated: est === "!0" || est === "true",
-          contributionPercent: contrib ? Number(contrib) : 0
-        });
-      }
-      pos = e + 1;
-    }
-    if (!usageM || !limitM || !pctM) return null;
-    const usage = Number(usageM[1]);
-    if (usage > 0 && rows.length === 0) return null;
-    return { usage, limit: Number(limitM[1]), usagePercent: Number(pctM[1]), rows };
+    return parseGoStatus(text);
   } catch {
     return null;
   }
+}
+async function fetchUsageBreakdown(_workspaceId, _sessionCookie, _range, _signal) {
+  return null;
 }
 
 // src/pricing.ts
@@ -1257,7 +1202,7 @@ function GoUsagePanel(props) {
     if (st === null) return [(() => {
       var _el$2 = _$createElement("text");
       _$setProp(_el$2, "selectable", false);
-      _$insert(_el$2, () => t("queryFailed"));
+      _$insert(_el$2, () => t("noData"));
       _$effect((_$p) => _$setProp(_el$2, "fg", colors().muted, _$p));
       return _el$2;
     })()];

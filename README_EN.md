@@ -63,7 +63,7 @@ Run in the TUI:
 Enter two values (unique per user — get them by logging into opencode.ai):
 
 1. **workspace_id**: starts with `wrk_`, found in the opencode.ai console URL
-2. **auth cookie**: in your browser, F12 → Application → Cookies → opencode.ai → copy the `auth` value (starts with `Fe26.2*`)
+2. **Console session cookie**: in your browser, F12 → Application → Cookies → opencode.ai → copy the `__Host-console_session` value
 
 Config is saved to `~/.config/opencode/`:
 
@@ -89,7 +89,7 @@ Create `~/.config/opencode/go-usage-config.json` manually:
 ```json
 {
   "workspace_id": "wrk_xxxxxxxxxxxx",
-  "cookie": "Fe26.2*...",
+  "cookie": "__Host-console_session value",
   "ui": {
     "usage_panel": true,
     "price_panel": true
@@ -115,13 +115,15 @@ Create `~/.config/opencode/go-usage-config.json` manually:
 
 All fields can also be overridden by environment variables (higher priority): `OPENCODE_GO_HISTORY_LIMIT`, `OPENCODE_GO_DOCS_URL`, `OPENCODE_GO_USAGE_ENDPOINT`, `OPENCODE_GO_USAGE_SERVER_ID`, `OPENCODE_GO_DETAILS_SERVER_ID`.
 
-## Getting the auth cookie
+## Getting the console session cookie
 
-1. Log into opencode.ai in Chrome
+1. Log into the opencode.ai console in Chrome
 2. Press F12 to open DevTools → Application → Cookies → select opencode.ai
-3. Find `auth`, copy its Value
+3. Find `__Host-console_session`, copy its Value
 
-The cookie is valid for about 1 year; get a new one after it expires.
+The session expires eventually; repeat the steps above to get a new one.
+
+> ℹ️ After the console revamp, usage comes from `GET /console/api/go/status` (authenticated with `__Host-console_session`); the old `auth` cookie and `/_server` endpoint no longer work.
 
 ## Usage
 

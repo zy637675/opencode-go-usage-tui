@@ -2,6 +2,13 @@
 
 本文件记录 opencode-go-usage-tui 的功能、修复与重构。格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.4.2]
+### 修复
+- 适配官方控制台改版：用量读取由已下线（404 或返回 SPA HTML）的 `/_server` RPC，改为 `GET /console/api/go/status`，认证改用 `__Host-console_session` cookie，并以 `x-org-id` 指定 workspace。
+- 额度改按 `microCents` 计算（`used/limit`）；每月额度官方未给 `resetsAt` 时，以订阅周期结束时间兜底。
+- 官方已下线按模型用量明细接口，「显示详情」在该数据源下显示「无数据」而非「查询失败」。
+- `/go-config` 引导与文档改为获取 `__Host-console_session`（旧 `auth` cookie 已失效）。
+
 ## [1.4.1]
 ### 新增
 - 限时翻倍促销展示：带促销的模型折叠行在用量上限前显示倍数（如 `4x$60`），展开详情显示「限时翻倍」标签与各档「原值→促销值」（如 `26,000（原6,500）`、`$60（原$15）`）。
