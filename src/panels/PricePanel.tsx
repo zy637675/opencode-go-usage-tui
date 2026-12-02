@@ -293,24 +293,26 @@ export function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi })
     }
 
     const orig = m.originalLimits
-    const limitFields: [string, number, number | null, boolean][] = [
-      [t("priceReq5h"), m.limits.fiveHour, orig?.fiveHour ?? prev?.limits.fiveHour ?? null, !!orig],
-      [t("priceReqWeek"), m.limits.weekly, orig?.weekly ?? prev?.limits.weekly ?? null, !!orig],
-      [t("priceReqMonth"), m.limits.monthly, orig?.monthly ?? prev?.limits.monthly ?? null, !!orig],
-    ]
-    for (const [fl, cur, old, isPromo] of limitFields) {
-      lines.push(fieldLine(pad13(`  \u251c ${fl}:`), cur, old, fmtNumLimit, "", true, isPromo))
+    const hasLimits = m.limits.fiveHour > 0 || m.limits.weekly > 0 || m.limits.monthly > 0
+    if (hasLimits) {
+      const limitFields: [string, number, number | null, boolean][] = [
+        [t("priceReq5h"), m.limits.fiveHour, orig?.fiveHour ?? prev?.limits.fiveHour ?? null, !!orig],
+        [t("priceReqWeek"), m.limits.weekly, orig?.weekly ?? prev?.limits.weekly ?? null, !!orig],
+        [t("priceReqMonth"), m.limits.monthly, orig?.monthly ?? prev?.limits.monthly ?? null, !!orig],
+      ]
+      for (const [fl, cur, old, isPromo] of limitFields) {
+        lines.push(fieldLine(pad13(`  \u251c ${fl}:`), cur, old, fmtNumLimit, "", true, isPromo))
+      }
     }
 
     if (m.originalUsageLimit != null && m.usageLimit != null) {
       lines.push(fieldLine(pad13(`  \u251c ${t("priceUsage")}:`), m.usageLimit, m.originalUsageLimit, fmtNumPrice, "", true, true))
     }
 
-    const meta: [string, string][] = [
-      [t("priceSdk"), m.sdk || "-"],
-      [t("priceRetention"), m.retention || "-"],
-      [t("priceTraining"), m.training || "-"],
-    ]
+    const meta: [string, string][] = []
+    if (m.sdk) meta.push([t("priceSdk"), m.sdk])
+    if (m.retention) meta.push([t("priceRetention"), m.retention])
+    if (m.training) meta.push([t("priceTraining"), m.training])
     meta.forEach(([ml, mv], i) => {
       const conn = i < meta.length - 1 ? "\u251c" : "\u2514"
       lines.push(<text fg={colors().muted} selectable={false}>{pad13(`  ${conn} ${ml}:`) + mv}</text>)

@@ -4,7 +4,7 @@ import { loadConfig } from "./config"
 
 declare const process: { env: Record<string, string | undefined> } | undefined
 
-const DEFAULT_DOCS_URL = "https://opencode.ai/docs/go"
+const DEFAULT_DOCS_URL = "https://opencode.ai/docs/console/models"
 const PRICING_DIR = process?.env?.OPENCODE_CONFIG_DIR
   || (process?.env?.USERPROFILE ? `${process.env.USERPROFILE}\\.config\\opencode` : "")
   || process?.env?.HOME + "/.config/opencode"
@@ -231,34 +231,33 @@ export class PricingError extends Error {
 // 纯解析函数：HTML → 模型数据（便于单元测试/快照回归）
 export function parsePricingHtml(html: string): PricingData {
   const tables = extractTables(html)
-  if (tables.length < 4) throw new PricingError("format", "Required tables not found")
+  if (tables.length < 2) throw new PricingError("format", "Required tables not found")
 
-  // 官方页面会前置 changelog 表，按表头内容识别目标表（中英兜底），避免依赖固定下标
-  const limitTable = tables.find((t) => {
-    const h = tableHeaderText(t)
-    return h.includes("requests per") || (h.includes("hour") && h.includes("week")) || (h.includes("小时") && h.includes("周"))
-  })
+  // 按表头内容识别目标表（中英兜底）。官方 2026-12 改版后：
+  // - 价格表（Model|Input|Output|Cached Read|Cached Write）是模型/价格的权威来源
+  // - 请求限额表与保留表已从页面移除，故均为可选
   const priceTable = tables.find((t) => {
     const h = tableHeaderText(t)
-    // 价格表含 Input/Output/Cached 列（中英兜底；末列名从 Usage 改成 Monthly limit）
     return (h.includes("input") && h.includes("output") && h.includes("cached")) || (h.includes("输入") && h.includes("输出"))
   })
   const endpointTable = tables.find((t) => {
     const h = tableHeaderText(t)
     return h.includes("endpoint") || h.includes("model id") || h.includes("端点")
   })
+  const limitTable = tables.find((t) => {
+    const h = tableHeaderText(t)
+    return h.includes("requests per") || (h.includes("hour") && h.includes("week")) || (h.includes("小时") && h.includes("周"))
+  })
   const retentionTable = tables.find((t) => {
     const h = tableHeaderText(t)
     return (h.includes("training") && h.includes("retention")) || h.includes("保留")
   })
-  if (!limitTable || !priceTable || !endpointTable || !retentionTable) {
-    throw new PricingError("format", "Required tables not found")
-  }
+  if (!priceTable) throw new PricingError("format", "price table not found")
 
   const priceRows = extractRichRows(priceTable)
-  const limitRows = extractRichRows(limitTable)
-  const endpointRows = extractRows(endpointTable)
-  const retentionRows = extractRows(retentionTable)
+  const limitRows = limitTable ? extractRichRows(limitTable) : []
+  const endpointRows = endpointTable ? extractRows(endpointTable) : []
+  const retentionRows = retentionTable ? extractRows(retentionTable) : []
 
   // 表头 → 列号映射（按列名定位，免疫列顺序变化/插列/改列名）
   const ph = (priceRows[0] ?? []).map((c) => normLabel(c.text))
@@ -269,8 +268,7 @@ export function parsePricingHtml(html: string): PricingData {
   const pOutput = findColAny(ph, [["output"], ["输出"]])
   const pRead = findColAny(ph, [["cached", "read"], ["缓存", "读"], ["read"]])
   const pWrite = findColAny(ph, [["cached", "write"], ["缓存", "写"], ["write"]])
-  const pCapRaw = findColAny(ph, [["usage"], ["monthlylimit"], ["limit"], ["限额"]])
-  const pCap = pCapRaw >= 0 ? pCapRaw : 5
+  const pCap = findColAny(ph, [["usage"], ["monthlylimit"], ["limit"], ["限额"]])
   const lNameIdx = findColAny(lh, [["model"], ["模型"]])
   const lName = lNameIdx >= 0 ? lNameIdx : 0
   const l5Raw = findColAny(lh, [["5"]])
@@ -309,15 +307,27 @@ export function parsePricingHtml(html: string): PricingData {
     priceGroupMap.get(key)!.push({ baseName, variant, row })
   }
 
-  // 以限额表为准构建模型列表（限额表是权威的当前模型来源）
+  // 构建模型列表：有请求限额表（旧结构）时以其为来源，否则以价格表分组为来源（新结构）
   const modelMap = new Map<string, ModelPrice>()
-  const limitMaxCol = Math.max(lName, l5, lWeek, lMonth)
-  for (const row of limitRows.slice(1)) {
-    if (row.length <= limitMaxCol) continue
-    const name = row[lName].text
-    const key = normalizeName(name)
+  const useLimitSource = limitRows.length > 1
+  const sources: { key: string; name: string; group: RawRow[] | undefined; limitRow: RichCell[] | null }[] = []
+  if (useLimitSource) {
+    for (const row of limitRows.slice(1)) {
+      if (row.length <= Math.max(lName, l5, lWeek, lMonth)) continue
+      const nm = row[lName].text
+      const key = normalizeName(nm)
+      sources.push({ key, name: nm, group: priceGroupMap.get(key), limitRow: row })
+    }
+  } else {
+    for (const [key, group] of priceGroupMap) {
+      if (group.length === 0) continue
+      sources.push({ key, name: group[0].baseName, group, limitRow: null })
+    }
+  }
+
+  for (const src of sources) {
+    const { key, name, group, limitRow } = src
     const id = generateId(name)
-    const group = priceGroupMap.get(key)
     const endpointRow = endpointMap.get(key)
     const retentionRow = retentionMap.get(key)
 
@@ -336,18 +346,18 @@ export function parsePricingHtml(html: string): PricingData {
     const allReads = variants.map((v) => v.pricing.cachedRead).filter((v): v is number => v !== null)
     const allWrites = variants.map((v) => v.pricing.cachedWrite).filter((v): v is number => v !== null)
 
-    const note = row[lName].note
+    const note = limitRow ? limitRow[lName].note : null
     const mulM = note ? note.match(/^\s*(\d+(?:\.\d+)?)\s*[x×]/i) : null
     const endM = note ? note.match(/(?:ends?|until|至|止)\s*(.+)$/i) : null
     const promo: PromoInfo | null = note
       ? { label: normalizePromoText(note), multiplier: mulM ? Number(mulM[1]) : null, endsAt: endM ? normalizePromoText(endM[1].trim()) : null }
       : null
-    const hasOrig = row[l5].original || row[lWeek].original || row[lMonth].original
-    const originalLimits = hasOrig
+    const hasOrig = limitRow ? (limitRow[l5].original || limitRow[lWeek].original || limitRow[lMonth].original) : null
+    const originalLimits = limitRow && hasOrig
       ? {
-          fiveHour: parseCount(row[l5].original ?? ""),
-          weekly: parseCount(row[lWeek].original ?? ""),
-          monthly: parseCount(row[lMonth].original ?? ""),
+          fiveHour: parseCount(limitRow[l5].original ?? ""),
+          weekly: parseCount(limitRow[lWeek].original ?? ""),
+          monthly: parseCount(limitRow[lMonth].original ?? ""),
         }
       : null
 
@@ -361,11 +371,9 @@ export function parsePricingHtml(html: string): PricingData {
         cachedRead: variants.length === 1 ? variants[0].pricing.cachedRead : (allReads.length ? Math.min(...allReads) : null),
         cachedWrite: variants.length === 1 ? variants[0].pricing.cachedWrite : (allWrites.length ? Math.min(...allWrites) : null),
       },
-      limits: {
-        fiveHour: parseCount(row[l5].text),
-        weekly: parseCount(row[lWeek].text),
-        monthly: parseCount(row[lMonth].text),
-      },
+      limits: limitRow
+        ? { fiveHour: parseCount(limitRow[l5].text), weekly: parseCount(limitRow[lWeek].text), monthly: parseCount(limitRow[lMonth].text) }
+        : { fiveHour: 0, weekly: 0, monthly: 0 },
       usageLimit: group && pCap >= 0 && group[0].row.length > pCap ? parsePrice(group[0].row[pCap].text) : null,
       originalUsageLimit: group && pCap >= 0 && group[0].row.length > pCap ? parsePrice(group[0].row[pCap].original ?? "") : null,
       promo,

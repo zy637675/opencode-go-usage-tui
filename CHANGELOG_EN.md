@@ -2,6 +2,12 @@
 
 All notable changes to opencode-go-usage-tui. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.4.3]
+### Fixed
+- Adapted to the official docs revamp: model/pricing data moved from `docs/go` to `docs/console/models`; the default data source is switched.
+- Parser now supports the new structure: the price table is the model source, and the request-limits/retention tables are optional (missing tables no longer break parsing).
+- The official site removed per-model request limits and the monthly limit ($): model details no longer show these empty fields (only fields with data such as tiered pricing and SDK); the collapsed row shows "—" when there is no monthly limit.
+
 ## [1.4.2]
 ### Fixed
 - Adapted to the official console revamp: usage now reads from `GET /console/api/go/status` (the old `/_server` RPC is gone — 404 or SPA HTML), authenticated with the `__Host-console_session` cookie and `x-org-id` for the workspace.

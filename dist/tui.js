@@ -295,7 +295,7 @@ try {
 }
 
 // src/helpers.ts
-var VERSION = "1.4.2";
+var VERSION = "1.4.3";
 function formatReset(sec) {
   if (sec <= 0) return t("resetDone");
   const d = Math.floor(sec / 86400);
@@ -575,7 +575,7 @@ async function fetchUsageBreakdown(_workspaceId, _sessionCookie, _range, _signal
 // src/pricing.ts
 import { readFileSync as readFileSync2, writeFileSync as writeFileSync2, mkdirSync as mkdirSync2 } from "node:fs";
 import { join as join2, dirname as dirname2 } from "node:path";
-var DEFAULT_DOCS_URL = "https://opencode.ai/docs/go";
+var DEFAULT_DOCS_URL = "https://opencode.ai/docs/console/models";
 var PRICING_DIR = process?.env?.OPENCODE_CONFIG_DIR || (process?.env?.USERPROFILE ? `${process.env.USERPROFILE}\\.config\\opencode` : "") || process?.env?.HOME + "/.config/opencode";
 var PRICING_FILE = join2(PRICING_DIR, "go-pricing-data.json");
 function cleanText(html) {
@@ -691,11 +691,7 @@ var PricingError = class extends Error {
 };
 function parsePricingHtml(html) {
   const tables = extractTables(html);
-  if (tables.length < 4) throw new PricingError("format", "Required tables not found");
-  const limitTable = tables.find((t2) => {
-    const h = tableHeaderText(t2);
-    return h.includes("requests per") || h.includes("hour") && h.includes("week") || h.includes("\u5C0F\u65F6") && h.includes("\u5468");
-  });
+  if (tables.length < 2) throw new PricingError("format", "Required tables not found");
   const priceTable = tables.find((t2) => {
     const h = tableHeaderText(t2);
     return h.includes("input") && h.includes("output") && h.includes("cached") || h.includes("\u8F93\u5165") && h.includes("\u8F93\u51FA");
@@ -704,17 +700,19 @@ function parsePricingHtml(html) {
     const h = tableHeaderText(t2);
     return h.includes("endpoint") || h.includes("model id") || h.includes("\u7AEF\u70B9");
   });
+  const limitTable = tables.find((t2) => {
+    const h = tableHeaderText(t2);
+    return h.includes("requests per") || h.includes("hour") && h.includes("week") || h.includes("\u5C0F\u65F6") && h.includes("\u5468");
+  });
   const retentionTable = tables.find((t2) => {
     const h = tableHeaderText(t2);
     return h.includes("training") && h.includes("retention") || h.includes("\u4FDD\u7559");
   });
-  if (!limitTable || !priceTable || !endpointTable || !retentionTable) {
-    throw new PricingError("format", "Required tables not found");
-  }
+  if (!priceTable) throw new PricingError("format", "price table not found");
   const priceRows = extractRichRows(priceTable);
-  const limitRows = extractRichRows(limitTable);
-  const endpointRows = extractRows(endpointTable);
-  const retentionRows = extractRows(retentionTable);
+  const limitRows = limitTable ? extractRichRows(limitTable) : [];
+  const endpointRows = endpointTable ? extractRows(endpointTable) : [];
+  const retentionRows = retentionTable ? extractRows(retentionTable) : [];
   const ph = (priceRows[0] ?? []).map((c) => normLabel(c.text));
   const lh = (limitRows[0] ?? []).map((c) => normLabel(c.text));
   const pNameIdx = findColAny(ph, [["model"], ["\u6A21\u578B"]]);
@@ -723,8 +721,7 @@ function parsePricingHtml(html) {
   const pOutput = findColAny(ph, [["output"], ["\u8F93\u51FA"]]);
   const pRead = findColAny(ph, [["cached", "read"], ["\u7F13\u5B58", "\u8BFB"], ["read"]]);
   const pWrite = findColAny(ph, [["cached", "write"], ["\u7F13\u5B58", "\u5199"], ["write"]]);
-  const pCapRaw = findColAny(ph, [["usage"], ["monthlylimit"], ["limit"], ["\u9650\u989D"]]);
-  const pCap = pCapRaw >= 0 ? pCapRaw : 5;
+  const pCap = findColAny(ph, [["usage"], ["monthlylimit"], ["limit"], ["\u9650\u989D"]]);
   const lNameIdx = findColAny(lh, [["model"], ["\u6A21\u578B"]]);
   const lName = lNameIdx >= 0 ? lNameIdx : 0;
   const l5Raw = findColAny(lh, [["5"]]);
@@ -759,13 +756,24 @@ function parsePricingHtml(html) {
     priceGroupMap.get(key).push({ baseName, variant, row });
   }
   const modelMap = /* @__PURE__ */ new Map();
-  const limitMaxCol = Math.max(lName, l5, lWeek, lMonth);
-  for (const row of limitRows.slice(1)) {
-    if (row.length <= limitMaxCol) continue;
-    const name = row[lName].text;
-    const key = normalizeName(name);
+  const useLimitSource = limitRows.length > 1;
+  const sources = [];
+  if (useLimitSource) {
+    for (const row of limitRows.slice(1)) {
+      if (row.length <= Math.max(lName, l5, lWeek, lMonth)) continue;
+      const nm = row[lName].text;
+      const key = normalizeName(nm);
+      sources.push({ key, name: nm, group: priceGroupMap.get(key), limitRow: row });
+    }
+  } else {
+    for (const [key, group] of priceGroupMap) {
+      if (group.length === 0) continue;
+      sources.push({ key, name: group[0].baseName, group, limitRow: null });
+    }
+  }
+  for (const src of sources) {
+    const { key, name, group, limitRow } = src;
     const id = generateId(name);
-    const group = priceGroupMap.get(key);
     const endpointRow = endpointMap.get(key);
     const retentionRow = retentionMap.get(key);
     const variants = (group ?? []).map((g) => ({
@@ -781,15 +789,15 @@ function parsePricingHtml(html) {
     const allOutputs = variants.map((v) => v.pricing.output).filter((v) => v !== null);
     const allReads = variants.map((v) => v.pricing.cachedRead).filter((v) => v !== null);
     const allWrites = variants.map((v) => v.pricing.cachedWrite).filter((v) => v !== null);
-    const note = row[lName].note;
+    const note = limitRow ? limitRow[lName].note : null;
     const mulM = note ? note.match(/^\s*(\d+(?:\.\d+)?)\s*[x×]/i) : null;
     const endM = note ? note.match(/(?:ends?|until|至|止)\s*(.+)$/i) : null;
     const promo = note ? { label: normalizePromoText(note), multiplier: mulM ? Number(mulM[1]) : null, endsAt: endM ? normalizePromoText(endM[1].trim()) : null } : null;
-    const hasOrig = row[l5].original || row[lWeek].original || row[lMonth].original;
-    const originalLimits = hasOrig ? {
-      fiveHour: parseCount(row[l5].original ?? ""),
-      weekly: parseCount(row[lWeek].original ?? ""),
-      monthly: parseCount(row[lMonth].original ?? "")
+    const hasOrig = limitRow ? limitRow[l5].original || limitRow[lWeek].original || limitRow[lMonth].original : null;
+    const originalLimits = limitRow && hasOrig ? {
+      fiveHour: parseCount(limitRow[l5].original ?? ""),
+      weekly: parseCount(limitRow[lWeek].original ?? ""),
+      monthly: parseCount(limitRow[lMonth].original ?? "")
     } : null;
     const model = {
       id,
@@ -801,11 +809,7 @@ function parsePricingHtml(html) {
         cachedRead: variants.length === 1 ? variants[0].pricing.cachedRead : allReads.length ? Math.min(...allReads) : null,
         cachedWrite: variants.length === 1 ? variants[0].pricing.cachedWrite : allWrites.length ? Math.min(...allWrites) : null
       },
-      limits: {
-        fiveHour: parseCount(row[l5].text),
-        weekly: parseCount(row[lWeek].text),
-        monthly: parseCount(row[lMonth].text)
-      },
+      limits: limitRow ? { fiveHour: parseCount(limitRow[l5].text), weekly: parseCount(limitRow[lWeek].text), monthly: parseCount(limitRow[lMonth].text) } : { fiveHour: 0, weekly: 0, monthly: 0 },
       usageLimit: group && pCap >= 0 && group[0].row.length > pCap ? parsePrice(group[0].row[pCap].text) : null,
       originalUsageLimit: group && pCap >= 0 && group[0].row.length > pCap ? parsePrice(group[0].row[pCap].original ?? "") : null,
       promo,
@@ -1823,14 +1827,20 @@ function PricePanel(props) {
       lines.push(fieldLine(pad13(`  \u251C ${t("priceCacheWrite")}:`), v.pricing.cachedWrite, prev?.pricing.cachedWrite ?? null, fmtNumPrice, "/MTok", false));
     }
     const orig = m.originalLimits;
-    const limitFields = [[t("priceReq5h"), m.limits.fiveHour, orig?.fiveHour ?? prev?.limits.fiveHour ?? null, !!orig], [t("priceReqWeek"), m.limits.weekly, orig?.weekly ?? prev?.limits.weekly ?? null, !!orig], [t("priceReqMonth"), m.limits.monthly, orig?.monthly ?? prev?.limits.monthly ?? null, !!orig]];
-    for (const [fl, cur, old, isPromo] of limitFields) {
-      lines.push(fieldLine(pad13(`  \u251C ${fl}:`), cur, old, fmtNumLimit, "", true, isPromo));
+    const hasLimits = m.limits.fiveHour > 0 || m.limits.weekly > 0 || m.limits.monthly > 0;
+    if (hasLimits) {
+      const limitFields = [[t("priceReq5h"), m.limits.fiveHour, orig?.fiveHour ?? prev?.limits.fiveHour ?? null, !!orig], [t("priceReqWeek"), m.limits.weekly, orig?.weekly ?? prev?.limits.weekly ?? null, !!orig], [t("priceReqMonth"), m.limits.monthly, orig?.monthly ?? prev?.limits.monthly ?? null, !!orig]];
+      for (const [fl, cur, old, isPromo] of limitFields) {
+        lines.push(fieldLine(pad13(`  \u251C ${fl}:`), cur, old, fmtNumLimit, "", true, isPromo));
+      }
     }
     if (m.originalUsageLimit != null && m.usageLimit != null) {
       lines.push(fieldLine(pad13(`  \u251C ${t("priceUsage")}:`), m.usageLimit, m.originalUsageLimit, fmtNumPrice, "", true, true));
     }
-    const meta = [[t("priceSdk"), m.sdk || "-"], [t("priceRetention"), m.retention || "-"], [t("priceTraining"), m.training || "-"]];
+    const meta = [];
+    if (m.sdk) meta.push([t("priceSdk"), m.sdk]);
+    if (m.retention) meta.push([t("priceRetention"), m.retention]);
+    if (m.training) meta.push([t("priceTraining"), m.training]);
     meta.forEach(([ml, mv], i) => {
       const conn = i < meta.length - 1 ? "\u251C" : "\u2514";
       lines.push((() => {

@@ -2,6 +2,12 @@
 
 本文件记录 opencode-go-usage-tui 的功能、修复与重构。格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.4.3]
+### 修复
+- 适配官方文档改版：模型/价格数据由 `docs/go` 迁移到 `docs/console/models`，默认数据源已切换。
+- 解析器兼容新结构：以价格表为模型来源；请求限额表、保留表变为可选（缺失也能正常解析）。
+- 官方已移除「每模型请求限额」「月限额($)」：模型详情不再显示这些空字段，仅保留有数据项（价格分档、SDK 等）；折叠行右侧无月限额时显示「—」。
+
 ## [1.4.2]
 ### 修复
 - 适配官方控制台改版：用量读取由已下线（404 或返回 SPA HTML）的 `/_server` RPC，改为 `GET /console/api/go/status`，认证改用 `__Host-console_session` cookie，并以 `x-org-id` 指定 workspace。

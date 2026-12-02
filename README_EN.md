@@ -135,17 +135,17 @@ The session expires eventually; repeat the steps above to get a new one.
 - Click the panel title to collapse/expand
 - Each of 5h / Weekly / Monthly usage has a "Show details" toggle: lists per-model occupied %, usage ($) and quota ($); multiple ranges can stay expanded at once
 - Panels auto-hide when the terminal is too narrow (< 90 columns) and restore when widened
-- The panel title shows the current plugin version (e.g. `v1.4.1`)
+- The panel title shows the current plugin version (e.g. `v1.4.3`)
 
-## Model request limits panel
+## Model limits / pricing panel
 
-- Collapsed rows: `model name + usage cap ($)` (a multiplier is prefixed for promo models, e.g. `4x$60`), justified and never wrapped; click any row to expand details
-- Expanded details (line-by-line list):
-  - Limited boost — promo models show a "Limited boost" label (multiplier and end date, e.g. `4x · End 9.20`) and per-tier "original → promo" values (e.g. `26,000 (was 6,500)`, `$60 (was $15)`)
+- Collapsed rows: `model name + monthly cap ($)`; the official site removed the monthly cap, so it usually shows "—" (shows a value if the official site restores it); justified and never wrapped; click any row to expand details
+- Expanded details (line-by-line list, **only fields with data are shown**):
   - Pricing — tiered models listed input/output/cache-read/cache-write ($/MTok) per tier, with ↑/↓ arrows on price changes
-  - Request caps — full exact request counts for per-5h / weekly / monthly (thousands separators, e.g. `2,050`)
-  - Metadata — SDK, data retention, training usage
-- Scraped live from opencode.ai/docs/go (public data, no login)
+  - Request caps — per-5h / weekly / monthly request counts (the official site removed these; shown only when data exists)
+  - Limited boost — if the official site provides promo annotations, shows multiplier, end date and per-tier "original → promo" values
+  - Metadata — SDK (retention / training shown only when present)
+- Scraped live from opencode.ai/docs/console/models (public data, no login)
 - Auto-refreshes every 30 minutes by default (adjustable via `/go-settings` or `pricing_interval_sec`)
 - Each refresh diffs against the last snapshot:
   - Changed rows are color-coded: added=green, price change=blue, limit change=orange; click to expand details
