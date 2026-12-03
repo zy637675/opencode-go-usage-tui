@@ -70,7 +70,7 @@ var ZH_T = {
   priceReqWeek: "\u5468\u8BF7\u6C42",
   priceReqMonth: "\u6708\u8BF7\u6C42",
   priceModelCol: "\u6A21\u578B",
-  priceReqs: "\u4E0A\u9650($)",
+  priceReqs: "\u6708\u989D\u5EA6",
   priceSdk: "SDK",
   priceDiffUp: "\u2191{v}",
   priceDiffDown: "\u2193{v}",
@@ -177,7 +177,7 @@ var EN_T = {
   priceReqWeek: "Wk req",
   priceReqMonth: "Mo req",
   priceModelCol: "Model",
-  priceReqs: "Limit ($)",
+  priceReqs: "Monthly",
   priceSdk: "SDK",
   priceDiffUp: "\u2191{v}",
   priceDiffDown: "\u2193{v}",
@@ -575,111 +575,10 @@ async function fetchUsageBreakdown(_workspaceId, _sessionCookie, _range, _signal
 // src/pricing.ts
 import { readFileSync as readFileSync2, writeFileSync as writeFileSync2, mkdirSync as mkdirSync2 } from "node:fs";
 import { join as join2, dirname as dirname2 } from "node:path";
-var DEFAULT_DOCS_URL = "https://opencode.ai/docs/console/models";
 var PRICING_DIR = process?.env?.OPENCODE_CONFIG_DIR || (process?.env?.USERPROFILE ? `${process.env.USERPROFILE}\\.config\\opencode` : "") || process?.env?.HOME + "/.config/opencode";
 var PRICING_FILE = join2(PRICING_DIR, "go-pricing-data.json");
-function cleanText(html) {
-  return html.replace(/<(del|s|strike)[^>]*>[\s\S]*?<\/\1>/gi, " ").replace(/<small[^>]*>[\s\S]*?<\/small>/gi, " ").replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ").replace(/&#x27;|&#39;/g, "'").replace(/\s+/g, " ").trim();
-}
-var MONTH_NUM = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
-function normalizePromoText(s) {
-  return s.replace(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})\b/gi, (_, mon, day) => `${MONTH_NUM[mon.toLowerCase()]}.${day}`).replace(/\bEnds\b/gi, "End");
-}
-function parsePrice(str) {
-  const s = (str || "").trim();
-  if (!s || /^(-|null|n\/a|—|–)$/i.test(s)) return null;
-  const m = s.replace(/,/g, "").match(/-?\d+(?:\.\d+)?/);
-  if (!m) return null;
-  const num = parseFloat(m[0]);
-  return isNaN(num) ? null : num;
-}
-function parseCount(str) {
-  const s = (str || "").replace(/[,\s]/g, "");
-  if (!s || s === "-" || s === "\u2014" || s === "\u2013") return 0;
-  const m = s.match(/^([\d.]+)k$/i);
-  if (m) return Math.round(parseFloat(m[1]) * 1e3);
-  const num = parseInt(s, 10);
-  return isNaN(num) ? 0 : num;
-}
-function normalizeName(name) {
-  return name.toLowerCase().replace(/[^a-z0-9]/g, "");
-}
 function generateId(name) {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-}
-function extractTables(html) {
-  const tables = [];
-  const re = /<table[^>]*>([\s\S]*?)<\/table>/gi;
-  let m;
-  while ((m = re.exec(html)) !== null) tables.push(m[1]);
-  return tables;
-}
-function extractRows(tableHtml) {
-  const rows = [];
-  const rowRe = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
-  let rm;
-  while ((rm = rowRe.exec(tableHtml)) !== null) {
-    const cells = [];
-    const cellRe = /<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi;
-    let cm;
-    while ((cm = cellRe.exec(rm[1])) !== null) cells.push(cleanText(cm[1]));
-    if (cells.length > 0) rows.push(cells);
-  }
-  return rows;
-}
-function parseCell(html) {
-  const om = html.match(/<(?:del|s|strike)[^>]*>([\s\S]*?)<\/(?:del|s|strike)>/i);
-  const nm = html.match(/<small[^>]*>([\s\S]*?)<\/small>/i);
-  return {
-    text: cleanText(html),
-    original: om ? cleanText(om[1]) : null,
-    note: nm ? cleanText(nm[1]) : null
-  };
-}
-function extractRichRows(tableHtml) {
-  const rows = [];
-  const rowRe = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
-  let rm;
-  while ((rm = rowRe.exec(tableHtml)) !== null) {
-    const cells = [];
-    const cellRe = /<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi;
-    let cm;
-    while ((cm = cellRe.exec(rm[1])) !== null) cells.push(parseCell(cm[1]));
-    if (cells.length > 0) rows.push(cells);
-  }
-  return rows;
-}
-function tableHeaderText(tableHtml) {
-  const m = tableHtml.match(/<tr[^>]*>([\s\S]*?)<\/tr>/i);
-  if (!m) return "";
-  const cells = [];
-  const cellRe = /<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi;
-  let cm;
-  while ((cm = cellRe.exec(m[1])) !== null) cells.push(cleanText(cm[1]));
-  return cells.join(" ").toLowerCase();
-}
-function normLabel(s) {
-  return s.toLowerCase().replace(/[^a-z0-9]/g, "");
-}
-function findCol(headers, must) {
-  return headers.findIndex((h) => must.every((k) => h.includes(k)));
-}
-function findColAny(headers, groups) {
-  for (const must of groups) {
-    const i = findCol(headers, must);
-    if (i >= 0) return i;
-  }
-  return -1;
-}
-function extractLinks(html) {
-  const links = [];
-  const re = /<a[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi;
-  let m;
-  while ((m = re.exec(html)) !== null) {
-    const href = m[1];
-    if (href.startsWith("http") || href.startsWith("/")) links.push(href);
-  }
-  return links;
 }
 var PricingError = class extends Error {
   kind;
@@ -689,160 +588,53 @@ var PricingError = class extends Error {
     this.name = "PricingError";
   }
 };
-function parsePricingHtml(html) {
-  const tables = extractTables(html);
-  if (tables.length < 2) throw new PricingError("format", "Required tables not found");
-  const priceTable = tables.find((t2) => {
-    const h = tableHeaderText(t2);
-    return h.includes("input") && h.includes("output") && h.includes("cached") || h.includes("\u8F93\u5165") && h.includes("\u8F93\u51FA");
-  });
-  const endpointTable = tables.find((t2) => {
-    const h = tableHeaderText(t2);
-    return h.includes("endpoint") || h.includes("model id") || h.includes("\u7AEF\u70B9");
-  });
-  const limitTable = tables.find((t2) => {
-    const h = tableHeaderText(t2);
-    return h.includes("requests per") || h.includes("hour") && h.includes("week") || h.includes("\u5C0F\u65F6") && h.includes("\u5468");
-  });
-  const retentionTable = tables.find((t2) => {
-    const h = tableHeaderText(t2);
-    return h.includes("training") && h.includes("retention") || h.includes("\u4FDD\u7559");
-  });
-  if (!priceTable) throw new PricingError("format", "price table not found");
-  const priceRows = extractRichRows(priceTable);
-  const limitRows = limitTable ? extractRichRows(limitTable) : [];
-  const endpointRows = endpointTable ? extractRows(endpointTable) : [];
-  const retentionRows = retentionTable ? extractRows(retentionTable) : [];
-  const ph = (priceRows[0] ?? []).map((c) => normLabel(c.text));
-  const lh = (limitRows[0] ?? []).map((c) => normLabel(c.text));
-  const pNameIdx = findColAny(ph, [["model"], ["\u6A21\u578B"]]);
-  const pName = pNameIdx >= 0 ? pNameIdx : 0;
-  const pInput = findColAny(ph, [["input"], ["\u8F93\u5165"]]);
-  const pOutput = findColAny(ph, [["output"], ["\u8F93\u51FA"]]);
-  const pRead = findColAny(ph, [["cached", "read"], ["\u7F13\u5B58", "\u8BFB"], ["read"]]);
-  const pWrite = findColAny(ph, [["cached", "write"], ["\u7F13\u5B58", "\u5199"], ["write"]]);
-  const pCap = findColAny(ph, [["usage"], ["monthlylimit"], ["limit"], ["\u9650\u989D"]]);
-  const lNameIdx = findColAny(lh, [["model"], ["\u6A21\u578B"]]);
-  const lName = lNameIdx >= 0 ? lNameIdx : 0;
-  const l5Raw = findColAny(lh, [["5"]]);
-  const l5 = l5Raw >= 0 ? l5Raw : 1;
-  const lWeekRaw = findColAny(lh, [["week"], ["\u5468"]]);
-  const lWeek = lWeekRaw >= 0 ? lWeekRaw : 2;
-  const lMonthRaw = findColAny(lh, [["month"], ["\u6708"]]);
-  const lMonth = lMonthRaw >= 0 ? lMonthRaw : 3;
-  if (pInput < 0 || pOutput < 0) throw new PricingError("format", "price columns not found");
-  const limitMap = /* @__PURE__ */ new Map();
-  for (const row of limitRows.slice(1)) {
-    if (row.length > lName) limitMap.set(normalizeName(row[lName].text), row);
+var MODELS_API = "https://opencode.ai/inference/go/v1/models";
+function parseModelsJson(raw) {
+  let j;
+  try {
+    j = JSON.parse(raw);
+  } catch {
+    throw new PricingError("format", "invalid json");
   }
-  const endpointMap = /* @__PURE__ */ new Map();
-  for (const row of endpointRows.slice(1)) {
-    if (row.length >= 4) endpointMap.set(normalizeName(row[0]), row);
-  }
-  const retentionMap = /* @__PURE__ */ new Map();
-  for (const row of retentionRows.slice(1)) {
-    if (row.length >= 3) retentionMap.set(normalizeName(row[0]), row);
-  }
-  const priceGroupMap = /* @__PURE__ */ new Map();
-  const priceMaxCol = Math.max(pName, pInput, pOutput, pRead, pWrite);
-  for (const row of priceRows.slice(1)) {
-    if (row.length <= priceMaxCol) continue;
-    const rawName = row[pName].text;
-    const m = rawName.match(/^(.*?)\s*[（(]\s*([^（()]*?)\s*[)）]\s*$/);
-    const baseName = m ? m[1].trim() : rawName.trim();
-    const variant = m ? m[2].trim() : "";
-    const key = normalizeName(baseName);
-    if (!priceGroupMap.has(key)) priceGroupMap.set(key, []);
-    priceGroupMap.get(key).push({ baseName, variant, row });
-  }
-  const modelMap = /* @__PURE__ */ new Map();
-  const useLimitSource = limitRows.length > 1;
-  const sources = [];
-  if (useLimitSource) {
-    for (const row of limitRows.slice(1)) {
-      if (row.length <= Math.max(lName, l5, lWeek, lMonth)) continue;
-      const nm = row[lName].text;
-      const key = normalizeName(nm);
-      sources.push({ key, name: nm, group: priceGroupMap.get(key), limitRow: row });
-    }
-  } else {
-    for (const [key, group] of priceGroupMap) {
-      if (group.length === 0) continue;
-      sources.push({ key, name: group[0].baseName, group, limitRow: null });
-    }
-  }
-  for (const src of sources) {
-    const { key, name, group, limitRow } = src;
-    const id = generateId(name);
-    const endpointRow = endpointMap.get(key);
-    const retentionRow = retentionMap.get(key);
-    const variants = (group ?? []).map((g) => ({
-      label: g.variant || "default",
-      pricing: {
-        input: parsePrice(g.row[pInput].text),
-        output: parsePrice(g.row[pOutput].text),
-        cachedRead: pRead >= 0 ? parsePrice(g.row[pRead].text) : null,
-        cachedWrite: pWrite >= 0 ? parsePrice(g.row[pWrite].text) : null
-      }
-    }));
-    const allInputs = variants.map((v) => v.pricing.input).filter((v) => v !== null);
-    const allOutputs = variants.map((v) => v.pricing.output).filter((v) => v !== null);
-    const allReads = variants.map((v) => v.pricing.cachedRead).filter((v) => v !== null);
-    const allWrites = variants.map((v) => v.pricing.cachedWrite).filter((v) => v !== null);
-    const note = limitRow ? limitRow[lName].note : null;
-    const mulM = note ? note.match(/^\s*(\d+(?:\.\d+)?)\s*[x×]/i) : null;
-    const endM = note ? note.match(/(?:ends?|until|至|止)\s*(.+)$/i) : null;
-    const promo = note ? { label: normalizePromoText(note), multiplier: mulM ? Number(mulM[1]) : null, endsAt: endM ? normalizePromoText(endM[1].trim()) : null } : null;
-    const hasOrig = limitRow ? limitRow[l5].original || limitRow[lWeek].original || limitRow[lMonth].original : null;
-    const originalLimits = limitRow && hasOrig ? {
-      fiveHour: parseCount(limitRow[l5].original ?? ""),
-      weekly: parseCount(limitRow[lWeek].original ?? ""),
-      monthly: parseCount(limitRow[lMonth].original ?? "")
-    } : null;
-    const model = {
-      id,
+  const data = j?.data;
+  if (!Array.isArray(data) || data.length === 0) throw new PricingError("format", "no models in API");
+  const models = [];
+  for (const it of data) {
+    if (!it || !it.id) continue;
+    const text = it.cost?.text;
+    const input = text?.input?.price ?? null;
+    const output = text?.output?.price ?? null;
+    const cachedRead = text?.input?.cache?.read ?? null;
+    const cachedWrite = text?.input?.cache?.write ?? null;
+    const apiEntry = it.api ? Object.values(it.api)[0] : void 0;
+    const name = it.name || it.id;
+    const usage = it.go?.monthly_usage?.go;
+    models.push({
+      id: generateId(it.id),
       name,
-      variants,
-      pricing: {
-        input: variants.length === 1 ? variants[0].pricing.input : allInputs.length ? Math.min(...allInputs) : null,
-        output: variants.length === 1 ? variants[0].pricing.output : allOutputs.length ? Math.min(...allOutputs) : null,
-        cachedRead: variants.length === 1 ? variants[0].pricing.cachedRead : allReads.length ? Math.min(...allReads) : null,
-        cachedWrite: variants.length === 1 ? variants[0].pricing.cachedWrite : allWrites.length ? Math.min(...allWrites) : null
-      },
-      limits: limitRow ? { fiveHour: parseCount(limitRow[l5].text), weekly: parseCount(limitRow[lWeek].text), monthly: parseCount(limitRow[lMonth].text) } : { fiveHour: 0, weekly: 0, monthly: 0 },
-      usageLimit: group && pCap >= 0 && group[0].row.length > pCap ? parsePrice(group[0].row[pCap].text) : null,
-      originalUsageLimit: group && pCap >= 0 && group[0].row.length > pCap ? parsePrice(group[0].row[pCap].original ?? "") : null,
-      promo,
-      originalLimits,
-      endpoint: endpointRow ? extractLinks(endpointRow.join(" "))[0] || "" : "",
-      sdk: endpointRow ? endpointRow[3] || "" : "",
-      training: retentionRow ? retentionRow[1] || "" : "",
-      retention: retentionRow ? retentionRow[2] || "" : ""
-    };
-    if (modelMap.has(key)) {
-      const existing = modelMap.get(key);
-      const merged = new Map(existing.variants.map((v) => [v.label, v]));
-      for (const v of model.variants) if (!merged.has(v.label)) merged.set(v.label, v);
-      const mv = [...merged.values()];
-      existing.variants = mv;
-      if (mv.length === 1) existing.pricing = mv[0].pricing;
-      modelMap.set(key, existing);
-    } else {
-      modelMap.set(key, model);
-    }
+      variants: [{ label: "default", pricing: { input, output, cachedRead, cachedWrite } }],
+      pricing: { input, output, cachedRead, cachedWrite },
+      limits: { fiveHour: 0, weekly: 0, monthly: 0 },
+      usageLimit: typeof usage === "number" ? usage : null,
+      originalUsageLimit: null,
+      promo: null,
+      originalLimits: null,
+      endpoint: apiEntry?.base_url || "",
+      sdk: apiEntry?.sdk?.aisdk || "",
+      training: it.go?.training === true ? "Yes" : it.go?.training === false ? "No" : "",
+      retention: it.go?.zdr === true ? "ZDR" : ""
+    });
   }
-  const models = [...modelMap.values()];
   if (models.length === 0) throw new PricingError("format", "no models parsed");
   return { fetchTime: (/* @__PURE__ */ new Date()).toISOString(), models };
 }
 async function fetchPricing() {
-  const docsUrl = loadConfig().docsUrl || DEFAULT_DOCS_URL;
   let res;
   try {
-    res = await fetch(docsUrl, {
+    res = await fetch(MODELS_API, {
       headers: {
         "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        "accept": "text/html"
+        "accept": "application/json"
       },
       signal: AbortSignal.timeout(15e3)
     });
@@ -850,13 +642,13 @@ async function fetchPricing() {
     throw new PricingError("network", `network: ${e instanceof Error ? e.message : String(e)}`);
   }
   if (!res.ok) throw new PricingError("http", `HTTP ${res.status}`);
-  const html = await res.text();
+  const text = await res.text();
   try {
-    return parsePricingHtml(html);
+    return parseModelsJson(text);
   } catch (e) {
     if (e instanceof PricingError && e.kind === "format") {
       try {
-        writeFileSync2(join2(PRICING_DIR, "go-pricing-last.html"), html, "utf8");
+        writeFileSync2(join2(PRICING_DIR, "go-pricing-last.json"), text, "utf8");
       } catch {
       }
     }
@@ -1680,7 +1472,7 @@ function PricePanel(props) {
     const cats = changedModels().get(m.id);
     const expanded = expandedId() === m.id;
     const name = abbreviateName(m.name, 18);
-    const cap = m.usageLimit != null ? `$${m.usageLimit}` : "";
+    const cap = m.usageLimit != null ? String(m.usageLimit) : "";
     const badge = m.promo ? m.promo.multiplier != null ? `${m.promo.multiplier}x` : "*" : "";
     const req = badge + cap || "\u2014";
     const fg = cats?.has("added") ? colors().success : cats?.has("pricing") ? colors().primary : cats?.has("limits") ? colors().warning : colors().text;

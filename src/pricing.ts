@@ -4,7 +4,6 @@ import { loadConfig } from "./config"
 
 declare const process: { env: Record<string, string | undefined> } | undefined
 
-const DEFAULT_DOCS_URL = "https://opencode.ai/docs/console/models"
 const PRICING_DIR = process?.env?.OPENCODE_CONFIG_DIR
   || (process?.env?.USERPROFILE ? `${process.env.USERPROFILE}\\.config\\opencode` : "")
   || process?.env?.HOME + "/.config/opencode"
@@ -403,14 +402,65 @@ export function parsePricingHtml(html: string): PricingData {
   return { fetchTime: new Date().toISOString(), models }
 }
 
+// ── 官方模型清单 API（公开、无需登录）──────────────────────────
+// GET https://opencode.ai/inference/go/v1/models 返回全部模型：cost（价格）、
+// go.monthly_usage（各套餐月额度）、go.training/zdr、api（endpoint/sdk）。
+// 官方已不再直出「每模型请求限额」，故这里不派生 5h/周/月请求数（limits 置 0）。
+const MODELS_API = "https://opencode.ai/inference/go/v1/models"
+
+interface GoModelItem {
+  id: string
+  name?: string
+  type?: string
+  cost?: { text?: { input?: { price?: number; cache?: { read?: number; write?: number } }; output?: { price?: number } } }
+  api?: Record<string, { base_url?: string; sdk?: { aisdk?: string } }>
+  go?: { monthly_usage?: Record<string, number>; training?: boolean; zdr?: boolean }
+}
+
+// 纯解析：models API 的 JSON → PricingData（便于单测）
+export function parseModelsJson(raw: string): PricingData {
+  let j: { data?: GoModelItem[] }
+  try { j = JSON.parse(raw) } catch { throw new PricingError("format", "invalid json") }
+  const data = j?.data
+  if (!Array.isArray(data) || data.length === 0) throw new PricingError("format", "no models in API")
+  const models: ModelPrice[] = []
+  for (const it of data) {
+    if (!it || !it.id) continue
+    const text = it.cost?.text
+    const input = text?.input?.price ?? null
+    const output = text?.output?.price ?? null
+    const cachedRead = text?.input?.cache?.read ?? null
+    const cachedWrite = text?.input?.cache?.write ?? null
+    const apiEntry = it.api ? Object.values(it.api)[0] : undefined
+    const name = it.name || it.id
+    const usage = it.go?.monthly_usage?.go
+    models.push({
+      id: generateId(it.id),
+      name,
+      variants: [{ label: "default", pricing: { input, output, cachedRead, cachedWrite } }],
+      pricing: { input, output, cachedRead, cachedWrite },
+      limits: { fiveHour: 0, weekly: 0, monthly: 0 },
+      usageLimit: typeof usage === "number" ? usage : null,
+      originalUsageLimit: null,
+      promo: null,
+      originalLimits: null,
+      endpoint: apiEntry?.base_url || "",
+      sdk: apiEntry?.sdk?.aisdk || "",
+      training: it.go?.training === true ? "Yes" : it.go?.training === false ? "No" : "",
+      retention: it.go?.zdr === true ? "ZDR" : "",
+    })
+  }
+  if (models.length === 0) throw new PricingError("format", "no models parsed")
+  return { fetchTime: new Date().toISOString(), models }
+}
+
 export async function fetchPricing(): Promise<PricingData> {
-  const docsUrl = loadConfig().docsUrl || DEFAULT_DOCS_URL
   let res: Response
   try {
-    res = await fetch(docsUrl, {
+    res = await fetch(MODELS_API, {
       headers: {
         "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        "accept": "text/html",
+        "accept": "application/json",
       },
       signal: AbortSignal.timeout(15000),
     })
@@ -418,13 +468,13 @@ export async function fetchPricing(): Promise<PricingData> {
     throw new PricingError("network", `network: ${e instanceof Error ? e.message : String(e)}`)
   }
   if (!res.ok) throw new PricingError("http", `HTTP ${res.status}`)
-  const html = await res.text()
+  const text = await res.text()
   try {
-    return parsePricingHtml(html)
+    return parseModelsJson(text)
   } catch (e) {
-    // 结构变更时归档原始 HTML，便于排查/更新解析
+    // 结构变更时归档原始响应，便于排查/更新解析
     if (e instanceof PricingError && e.kind === "format") {
-      try { writeFileSync(join(PRICING_DIR, "go-pricing-last.html"), html, "utf8") } catch { /* 忽略 */ }
+      try { writeFileSync(join(PRICING_DIR, "go-pricing-last.json"), text, "utf8") } catch { /* 忽略 */ }
     }
     throw e
   }

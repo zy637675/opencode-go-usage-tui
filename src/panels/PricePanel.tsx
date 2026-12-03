@@ -203,7 +203,7 @@ export function PricePanel(props: { theme: TuiThemeCurrent; api: TuiPluginApi })
     const cats = changedModels().get(m.id)
     const expanded = expandedId() === m.id
     const name = abbreviateName(m.name, 18)
-    const cap = m.usageLimit != null ? `$${m.usageLimit}` : ""
+    const cap = m.usageLimit != null ? String(m.usageLimit) : ""
     const badge = m.promo ? (m.promo.multiplier != null ? `${m.promo.multiplier}x` : "*") : ""
     const req = badge + cap || "\u2014"
     // 仅用颜色区分，不改缩进，名称始终与表头对齐

@@ -4,9 +4,8 @@ All notable changes to opencode-go-usage-tui. Format based on [Keep a Changelog]
 
 ## [1.4.3]
 ### Fixed
-- Adapted to the official docs revamp: model/pricing data moved from `docs/go` to `docs/console/models`; the default data source is switched.
-- Parser now supports the new structure: the price table is the model source, and the request-limits/retention tables are optional (missing tables no longer break parsing).
-- The official site removed per-model request limits and the monthly limit ($): model details no longer show these empty fields (only fields with data such as tiered pricing and SDK); the collapsed row shows "—" when there is no monthly limit.
+- Adapted to the official revamp: the model-limits panel now reads from the official public models API `GET https://opencode.ai/inference/go/v1/models` (no login), restoring pricing (including cache read), per-model monthly allowance (`go.monthly_usage`), SDK, training usage and ZDR.
+- The official site removed per-model 5h/weekly/monthly request caps and the old HTML tables; model details now show only fields with data (no empty rows), and the collapsed row shows the monthly allowance ("—" when absent).
 
 ## [1.4.2]
 ### Fixed

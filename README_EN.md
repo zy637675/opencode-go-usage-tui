@@ -108,7 +108,7 @@ Create `~/.config/opencode/go-usage-config.json` manually:
 | `refresh_interval_sec` | Usage refresh interval in seconds (default 60) |
 | `pricing_interval_sec` | Limit refresh interval in seconds (default 1800) |
 | `history_limit` | Number of change records to keep (default 50) |
-| `docs_url` | Pricing page URL (for official changes; empty = built-in default) |
+| `docs_url` | Deprecated (data source is fixed to the official models API) |
 | `usage_endpoint` | `_server` endpoint (empty = built-in default) |
 | `usage_server_id` | Aggregate usage function id (hot-fix when the official id changes) |
 | `details_server_id` | Per-model details function id (hot-fix when the official id changes) |
@@ -139,13 +139,12 @@ The session expires eventually; repeat the steps above to get a new one.
 
 ## Model limits / pricing panel
 
-- Collapsed rows: `model name + monthly cap ($)`; the official site removed the monthly cap, so it usually shows "—" (shows a value if the official site restores it); justified and never wrapped; click any row to expand details
+- Collapsed rows: `model name + monthly allowance` (from the official models API `go.monthly_usage`, e.g. `100`; "—" when absent); justified and never wrapped; click any row to expand details
 - Expanded details (line-by-line list, **only fields with data are shown**):
-  - Pricing — tiered models listed input/output/cache-read/cache-write ($/MTok) per tier, with ↑/↓ arrows on price changes
-  - Request caps — per-5h / weekly / monthly request counts (the official site removed these; shown only when data exists)
-  - Limited boost — if the official site provides promo annotations, shows multiplier, end date and per-tier "original → promo" values
-  - Metadata — SDK (retention / training shown only when present)
-- Scraped live from opencode.ai/docs/console/models (public data, no login)
+  - Pricing — tiered models listed input/output/cache-read/cache-write ($/MTok) per tier
+  - Metadata — SDK, training usage and zero-data-retention (ZDR), shown only when present
+  - The official site no longer provides per-model 5h/weekly/monthly request caps, so those fields are not shown
+- Scraped live from the official public models API `https://opencode.ai/inference/go/v1/models` (no login)
 - Auto-refreshes every 30 minutes by default (adjustable via `/go-settings` or `pricing_interval_sec`)
 - Each refresh diffs against the last snapshot:
   - Changed rows are color-coded: added=green, price change=blue, limit change=orange; click to expand details
